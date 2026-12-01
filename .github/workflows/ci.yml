@@ -208,7 +208,10 @@ jobs:
           - name: windows
             os: blacksmith-4vcpu-windows-2025
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    # Setup and compile ~4, main tests up to 20 (-timeout below), ./ui, then
+    # compatibility up to 10, plus margin, so Go reports a timeout before the job
+    # limit cuts it off (FOX-QVQTD6).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
