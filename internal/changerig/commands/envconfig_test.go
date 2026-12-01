@@ -146,3 +146,19 @@ func TestEnvConfigStillFailsOnAnUnreadableChangeset(t *testing.T) {
 		t.Fatalf("err = %v, want a reading-changesets error\n%s", err, out)
 	}
 }
+
+// `config show --json` names the variable when its changeset half doesn't
+// parse, as Load and `config path --json` do.
+func TestConfigShowJSONNamesTheVariable(t *testing.T) {
+	unconfiguredWorkspace(t)
+	t.Setenv(config.EnvConfig, `{"changeset": {"baseBranch": 5}}`)
+	cmd := NewConfigCmd(nil)
+	cmd.SilenceUsage = true
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"show", "--json"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), config.EnvConfig) || out.Len() != 0 {
+		t.Fatalf("stdout %q, err %v; want an error naming %s and nothing on stdout", out.String(), err, config.EnvConfig)
+	}
+}

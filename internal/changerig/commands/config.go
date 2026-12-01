@@ -168,7 +168,7 @@ func newConfigShowCmd() *cobra.Command {
 func writeResolvedConfig(w io.Writer, src *cfgfind.Source) error {
 	cfg := config.Default()
 	if src != nil {
-		parsed, err := config.Parse(src.Data)
+		parsed, err := config.ParseResolved(src)
 		if err != nil {
 			return err
 		}
