@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -126,5 +127,22 @@ func TestConfigPathNamesTheVariable(t *testing.T) {
 	writeFileAt(t, filepath.Join(root, ".changeset", "config.json"), `{}`)
 	if out, err := runConfigPath(t); err == nil || out != "" {
 		t.Errorf("path = %q, %v; want a conflict error and nothing on stdout", out, err)
+	}
+}
+
+// Only a missing .changeset/ folder is "no changesets" under an env config: a
+// dangling symlink beside a valid changeset is still an error, as it is for a
+// file-configured repo, rather than silently dropping the valid one.
+func TestEnvConfigStillFailsOnAnUnreadableChangeset(t *testing.T) {
+	root := unconfiguredWorkspace(t)
+	t.Setenv(config.EnvConfigDefault, "{}")
+	writeFileAt(t, filepath.Join(root, ".changeset", "add-thing.md"), "---\n\"@acme/core\": minor\n---\n\nAdd a thing\n")
+	if err := os.Symlink(filepath.Join(root, "no-such-file.md"), filepath.Join(root, ".changeset", "broken.md")); err != nil {
+		t.Skipf("cannot make a symlink here: %v", err)
+	}
+
+	out, err := runStatus(t)
+	if err == nil || !strings.Contains(err.Error(), "reading changesets") {
+		t.Fatalf("err = %v, want a reading-changesets error\n%s", err, out)
 	}
 }

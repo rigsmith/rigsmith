@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -114,8 +115,10 @@ func (w *Workspace) loadChangesets(ctx context.Context, pkgs []plugin.Package, m
 					sets = append(sets, cs)
 				}
 			}
-		case missingDirOK && errors.Is(err, fs.ErrNotExist):
-			// No .changeset/ at all: nothing on disk, and on to commits.
+		case missingDirOK && errors.Is(err, fs.ErrNotExist) && dirMissing(w.ChangesetDir):
+			// No .changeset/ at all: nothing on disk, and on to commits. A
+			// not-exist error for a file inside it (a dangling symlink) is a
+			// changeset that couldn't be read, and still an error.
 		default:
 			return nil, false, fmt.Errorf("reading changesets: %w", err)
 		}
@@ -351,4 +354,11 @@ func (w *Workspace) recordBaselines(ctx context.Context, pkgs []plugin.Package) 
 		}
 	}
 	return out, nil
+}
+
+// dirMissing reports whether dir itself does not exist, as opposed to
+// something inside it.
+func dirMissing(dir string) bool {
+	_, err := os.Stat(dir)
+	return errors.Is(err, fs.ErrNotExist)
 }

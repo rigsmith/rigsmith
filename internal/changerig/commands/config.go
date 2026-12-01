@@ -50,14 +50,19 @@ func lookupKey(name string) (settableKey, bool) {
 	return settableKey{}, false
 }
 
-// ReleaseSpec gives the release config's allowed locations for a workspace,
-// which only shiprig knows; changerig passes nil.
-type ReleaseSpec func(root, changesetDir string) cfgfind.Spec
+// ReleaseConfig is what the `config` commands need to know of the release
+// config, which only shiprig has; changerig passes nil.
+type ReleaseConfig struct {
+	// Spec gives its allowed locations for a workspace.
+	Spec func(root, changesetDir string) cfgfind.Spec
+	// Parse checks a resolved source the way a release would read it.
+	Parse func(src *cfgfind.Source) error
+}
 
 // NewConfigCmd builds the uniform `config` command group: get / set / path /
 // edit / show over .changeset/config.json. With release, `config path --json`
 // reports where the release config resolves from as well.
-func NewConfigCmd(release ReleaseSpec) *cobra.Command {
+func NewConfigCmd(release *ReleaseConfig) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "View or change .changeset/config.json",
@@ -250,7 +255,7 @@ func newConfigSetCmd() *cobra.Command {
 	}
 }
 
-func newConfigPathCmd(release ReleaseSpec) *cobra.Command {
+func newConfigPathCmd(release *ReleaseConfig) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "path",
@@ -291,20 +296,25 @@ func sourceName(src *cfgfind.Source) string {
 }
 
 // writeConfigOrigins prints where the changeset and release configs resolve
-// from, null for one with no source (defaults). Either resolving with an error
-// — two sources, an unparseable variable — fails the command.
-func writeConfigOrigins(w io.Writer, release ReleaseSpec) error {
+// from, null for one with no source (defaults). Each resolved source is parsed
+// as the tool would read it, so a conflict, an unparseable variable or a value
+// of the wrong type fails the command with nothing on stdout.
+func writeConfigOrigins(w io.Writer, release *ReleaseConfig) error {
 	changesetDir, err := findChangesetDir()
 	if err != nil {
 		return err
 	}
 	out := map[string]*string{}
 	for _, kind := range []struct {
-		key  string
-		spec cfgfind.Spec
+		key   string
+		spec  cfgfind.Spec
+		parse func(*cfgfind.Source) error
 	}{
-		{"changeset", config.Spec(changesetDir)},
-		{"release", release(filepath.Dir(changesetDir), changesetDir)},
+		{"changeset", config.Spec(changesetDir), func(src *cfgfind.Source) error {
+			_, err := config.ParseResolved(src)
+			return err
+		}},
+		{"release", release.Spec(filepath.Dir(changesetDir), changesetDir), release.Parse},
 	} {
 		src, err := cfgfind.Find(kind.spec)
 		if err != nil {
@@ -312,6 +322,9 @@ func writeConfigOrigins(w io.Writer, release ReleaseSpec) error {
 		}
 		out[kind.key] = nil
 		if src != nil {
+			if err := kind.parse(src); err != nil {
+				return err
+			}
 			name := sourceName(src)
 			out[kind.key] = &name
 		}

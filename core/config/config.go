@@ -566,15 +566,22 @@ func LoadSource(changesetDir string) (*Config, *cfgfind.Source, error) {
 	if src == nil {
 		return nil, nil, fs.ErrNotExist
 	}
-	cfg, err := Parse(src.Data)
+	cfg, err := ParseResolved(src)
 	if err != nil {
-		if src.Env != "" {
-			// A file's name is in the user's hands already; a variable's isn't.
-			err = fmt.Errorf("%s: %w", src.Origin, err)
-		}
 		return nil, nil, err
 	}
 	return cfg, src, nil
+}
+
+// ParseResolved parses a resolved source, naming it in the error when it is an
+// environment variable.
+func ParseResolved(src *cfgfind.Source) (*Config, error) {
+	cfg, err := Parse(src.Data)
+	if err != nil && src.Env != "" {
+		// A file's name is in the user's hands already; a variable's isn't.
+		return nil, fmt.Errorf("%s: %w", src.Origin, err)
+	}
+	return cfg, err
 }
 
 // Spec is the changeset config's allowed locations — for the resolver and the

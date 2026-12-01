@@ -2,8 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -97,7 +99,7 @@ func configPathJSON(t *testing.T, root string) (string, error) {
 	t.Helper()
 	t.Chdir(root)
 	var out bytes.Buffer
-	cmd := commands.NewConfigCmd(releaseConfigSpec)
+	cmd := commands.NewConfigCmd(releaseConfigHooks)
 	cmd.SilenceUsage = true // as the real roots do, so a failure leaves stdout empty
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
@@ -106,44 +108,71 @@ func configPathJSON(t *testing.T, root string) (string, error) {
 	return strings.TrimSpace(out.String()), err
 }
 
+// wantOrigins runs `config path --json` and compares its decoded answer, so a
+// Windows path's escaped backslashes compare equal.
+func wantOrigins(t *testing.T, root string, changeset, release any) {
+	t.Helper()
+	out, err := configPathJSON(t, root)
+	if err != nil {
+		t.Errorf("config path --json: %v", err)
+		return
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Errorf("not JSON: %v\n%s", err, out)
+		return
+	}
+	want := map[string]any{"changeset": changeset, "release": release}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// wantPathJSONFails runs `config path --json` and expects it to fail, naming
+// what, with nothing on stdout.
+func wantPathJSONFails(t *testing.T, root, what string) {
+	t.Helper()
+	out, err := configPathJSON(t, root)
+	if err == nil || !strings.Contains(err.Error(), what) || out != "" {
+		t.Errorf("stdout %q, err %v; want an error naming %q and nothing on stdout", out, err, what)
+	}
+}
+
 // `config path --json` names each half's source — a file, a variable, or null
-// — and fails on a conflict, which is what the action's probe relies on.
+// — and fails on a conflict or a config the tool couldn't use, which is what
+// the action's probe relies on.
 func TestConfigPathJSON(t *testing.T) {
 	root, cs := envWorkspace(t, nil)
 
-	if out, err := configPathJSON(t, root); err != nil || out != `{"changeset":null,"release":null}` {
-		t.Errorf("no config: %s, %v", out, err)
-	}
+	wantOrigins(t, root, nil, nil)
 
 	t.Setenv(config.EnvConfigDefault, `{}`)
-	if out, err := configPathJSON(t, root); err != nil || out != `{"changeset":"SHIPRIG_CONFIG_DEFAULT","release":null}` {
-		t.Errorf("default {}: %s, %v", out, err)
-	}
+	wantOrigins(t, root, "SHIPRIG_CONFIG_DEFAULT", nil)
 
 	t.Setenv(config.EnvConfig, `{"tool": "env", "changeset": {}}`)
-	if out, err := configPathJSON(t, root); err != nil || out != `{"changeset":"SHIPRIG_CONFIG","release":"SHIPRIG_CONFIG"}` {
-		t.Errorf("both halves: %s, %v", out, err)
-	}
+	wantOrigins(t, root, "SHIPRIG_CONFIG", "SHIPRIG_CONFIG")
 
 	t.Setenv(config.EnvConfig, `{"changeset": {}}`)
 	release := filepath.Join(cs, "release.jsonc")
 	if err := os.WriteFile(release, []byte(`{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"changeset":"SHIPRIG_CONFIG","release":"` + release + `"}`
-	if out, err := configPathJSON(t, root); err != nil || out != want {
-		t.Errorf("changeset half + release file: %s, %v; want %s", out, err, want)
-	}
+	wantOrigins(t, root, "SHIPRIG_CONFIG", release)
 
 	t.Setenv(config.EnvConfig, `{"tool": "env"}`)
-	if out, err := configPathJSON(t, root); err == nil || out != "" {
-		t.Errorf("conflict: %q, %v; want an error and nothing on stdout", out, err)
-	}
+	wantPathJSONFails(t, root, "multiple release config")
 
-	t.Setenv(config.EnvConfig, `{"tool":`)
-	if _, err := configPathJSON(t, root); err == nil || !strings.Contains(err.Error(), config.EnvConfig) {
-		t.Errorf("parse error: %v, want it to name %s", err, config.EnvConfig)
+	if err := os.Remove(release); err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv(config.EnvConfig, `{"tool":`)
+	wantPathJSONFails(t, root, config.EnvConfig)
+
+	// Valid JSON that a parser rejects: each half is parsed as the tool reads it.
+	t.Setenv(config.EnvConfig, `{"tool": 5, "changeset": {}}`)
+	wantPathJSONFails(t, root, "release config 'SHIPRIG_CONFIG'")
+	t.Setenv(config.EnvConfig, `{"changeset": {"baseBranch": 5}}`)
+	wantPathJSONFails(t, root, config.EnvConfig)
 }
 
 // doctor's config-layout check is about the repo's files: a config from the

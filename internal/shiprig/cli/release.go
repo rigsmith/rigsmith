@@ -525,6 +525,16 @@ func resolveReleaseConfig(root, changesetDir string) (*pipeline.Config, error) {
 	return pipeline.ParseConfig(src.Data, src.BaseDir, src.Origin)
 }
 
+// releaseConfigHooks lets the shared `config` commands find and check the
+// release config: `config path --json` parses what it reports.
+var releaseConfigHooks = &commands.ReleaseConfig{
+	Spec: releaseConfigSpec,
+	Parse: func(src *cfgfind.Source) error {
+		_, err := pipeline.ParseConfig(src.Data, src.BaseDir, src.Origin)
+		return err
+	},
+}
+
 // releaseConfigSpec is the cfgfind spec for the release/pipeline config, shared
 // with doctor's config-layout check so both speak the same set of locations.
 func releaseConfigSpec(root, changesetDir string) cfgfind.Spec {
