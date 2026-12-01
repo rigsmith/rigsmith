@@ -511,7 +511,8 @@ func newReleaseCmd() *cobra.Command {
 
 // resolveReleaseConfig finds the release config across its allowed locations —
 // .changeset/{release,shiprig}.{jsonc,json}, ./{release,shiprig}.{jsonc,json},
-// or a "shiprig"/"release" key in .rig.json — using the empty (defaults) config
+// a "shiprig"/"release" key in .rig.json, or the top level of SHIPRIG_CONFIG
+// (SHIPRIG_CONFIG_DEFAULT filling in when there is none) — using the empty (defaults) config
 // when none exists and erroring when more than one does (cfgfind never guesses).
 func resolveReleaseConfig(root, changesetDir string) (*pipeline.Config, error) {
 	src, err := cfgfind.Find(releaseConfigSpec(root, changesetDir))
@@ -522,6 +523,16 @@ func resolveReleaseConfig(root, changesetDir string) (*pipeline.Config, error) {
 		return &pipeline.Config{}, nil
 	}
 	return pipeline.ParseConfig(src.Data, src.BaseDir, src.Origin)
+}
+
+// releaseConfigHooks lets the shared `config` commands find and check the
+// release config: `config path --json` parses what it reports.
+var releaseConfigHooks = &commands.ReleaseConfig{
+	Spec: releaseConfigSpec,
+	Parse: func(src *cfgfind.Source) error {
+		_, err := pipeline.ParseConfig(src.Data, src.BaseDir, src.Origin)
+		return err
+	},
 }
 
 // releaseConfigSpec is the cfgfind spec for the release/pipeline config, shared
@@ -541,9 +552,13 @@ func releaseConfigSpec(root, changesetDir string) cfgfind.Spec {
 			{Dir: changesetDir, Names: []string{"config", "changerig"}, Keys: []string{"release"}},
 			{Dir: root, Names: []string{"changerig"}, Keys: []string{"release"}},
 		},
-		RigPath:  filepath.Join(root, ".rig.json"),
-		RigKeys:  []string{"shiprig", "release"},
-		FlagHint: "--config",
+		RigPath: filepath.Join(root, ".rig.json"),
+		RigKeys: []string{"shiprig", "release"},
+		// Or the top level of an environment variable in the shiprig.jsonc
+		// shape, when it has a key besides `changeset` (the changeset half).
+		Env:        []cfgfind.EnvProbe{{Var: config.EnvConfig, Except: []string{"changeset"}, BaseDir: root}},
+		DefaultEnv: []cfgfind.EnvProbe{{Var: config.EnvConfigDefault, Except: []string{"changeset"}, BaseDir: root}},
+		FlagHint:   "--config",
 	}
 }
 

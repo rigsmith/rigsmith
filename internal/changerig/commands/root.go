@@ -38,7 +38,7 @@ func NewRootCmd(version string) *cobra.Command {
 		NewVersionCmd(),
 		NewPreCmd(),
 		NewInfoCmd(),
-		NewConfigCmd(),
+		NewConfigCmd(nil),
 		NewChangelogCmd(),
 		NewUICmd(MenuItem{Label: "Doctor", Desc: "check the changeset setup", Build: NewDoctorCmd}),
 		NewDoctorCmd(),

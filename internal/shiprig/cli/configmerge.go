@@ -22,7 +22,7 @@ const shiprigSchemaURL = "https://rigsmith.dev/schemas/shiprig.json"
 // live in two separate dedicated files, and offers to merge them into one
 // `.changeset/shiprig.jsonc`. It only fires for two distinct dedicated files —
 // an embedded key (already unified) or a `.rig.json` key (which we must not
-// delete) is left alone.
+// delete) is left alone, and so is a config from SHIPRIG_CONFIG(_DEFAULT).
 func configLayoutCheck(ws *commands.Workspace) doctor.Result {
 	csSrc, err := cfgfind.Find(config.Spec(ws.ChangesetDir))
 	if err != nil {
@@ -31,6 +31,14 @@ func configLayoutCheck(ws *commands.Workspace) doctor.Result {
 	relSrc, err := cfgfind.Find(releaseConfigSpec(ws.Root, ws.ChangesetDir))
 	if err != nil {
 		return doctor.Result{Name: "config layout", Status: doctor.Warn, Detail: err.Error()}
+	}
+	// A config passed in the environment has no file to lay out, so the check
+	// is about the repo's own files alone.
+	if csSrc != nil && csSrc.Env != "" {
+		csSrc = nil
+	}
+	if relSrc != nil && relSrc.Env != "" {
+		relSrc = nil
 	}
 
 	// Two distinct dedicated files (Path set on both) → offer the merge. A keyed

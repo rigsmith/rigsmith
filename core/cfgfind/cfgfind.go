@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -36,6 +37,27 @@ type KeyedProbe struct {
 	Keys  []string
 }
 
+// EnvProbe is an environment variable whose value may carry the config inline,
+// as a JSON or JSONC object — for a CI wrapper that has settings to pass but no
+// file to write them to. A variable that is unset or blank is not a source.
+//
+// With Keys, each present, non-null key in the value is a candidate, like a
+// KeyedProbe. Without, the whole value is the config, like a dedicated file —
+// but only when it has a top-level key other than "$schema" and those in
+// Except, so one value can carry two tools' configs (one keyed, one at the top
+// level) without the keyed one alone counting for both.
+type EnvProbe struct {
+	Var     string
+	Keys    []string
+	Except  []string
+	BaseDir string // directory for resolving relative refs (there is no file to be relative to)
+
+	// AbsentAsEmpty, with Keys, makes a value holding none of them an empty
+	// config ({}) rather than no source — for a fallback whose mere presence
+	// should mean "configured, with defaults".
+	AbsentAsEmpty bool
+}
+
 // Spec describes where a tool's config may live, in no particular precedence —
 // at most one may exist.
 type Spec struct {
@@ -44,16 +66,23 @@ type Spec struct {
 	Keyed    []KeyedProbe // files whose named key may carry the config
 	RigPath  string       // path to the repo .rig.json (or "" to skip)
 	RigKeys  []string     // keys in .rig.json that may carry the inline config
+	Env      []EnvProbe   // environment variables that may carry the config; each counts like a file
 	FlagHint string       // a CLI flag that forces an explicit file (e.g. "--config"); "" omits the hint
+
+	// DefaultEnv is used only when no other source exists, and never conflicts
+	// with one: a fallback a wrapper can always set without knowing whether
+	// the repo has a config of its own.
+	DefaultEnv []EnvProbe
 }
 
 // Source is the single resolved config.
 type Source struct {
 	Data    []byte // raw config bytes — file contents, or the keyed value
 	Path    string // the dedicated file's path, or "" when the config is an embedded key
-	File    string // the underlying file (== Path for a whole file; the containing file for a keyed source)
+	File    string // the underlying file (== Path for a whole file; the containing file for a keyed source; "" for Env)
 	BaseDir string // directory for resolving relative refs inside the config
 	Origin  string // human-readable location, for messages
+	Env     string // the environment variable the config came from, or "" for a file
 }
 
 // candidate is one discovered source before the count is known.
@@ -103,6 +132,24 @@ func Find(spec Spec) (*Source, error) {
 			return nil, err
 		}
 		found = append(found, cands...)
+	}
+
+	for _, ep := range spec.Env {
+		cands, err := envFrom(ep)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, cands...)
+	}
+
+	if len(found) == 0 {
+		for _, ep := range spec.DefaultEnv {
+			cands, err := envFrom(ep)
+			if err != nil {
+				return nil, err
+			}
+			found = append(found, cands...)
+		}
 	}
 
 	switch len(found) {
@@ -160,6 +207,50 @@ func keysFrom(path, baseDir string, keys []string) ([]candidate, error) {
 			BaseDir: baseDir,
 			Origin:  path + " (\"" + key + "\" key)",
 		}})
+	}
+	return out, nil
+}
+
+// envFrom reads ep's variable and returns its candidates (see EnvProbe). A
+// value that is not a JSON(C) object is a loud error naming the variable,
+// since a wrapper that set it meant it to be used.
+func envFrom(ep EnvProbe) ([]candidate, error) {
+	val := os.Getenv(ep.Var)
+	if strings.TrimSpace(val) == "" {
+		return nil, nil
+	}
+	var keyed map[string]json.RawMessage
+	if err := jsonc.Unmarshal([]byte(val), &keyed); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", ep.Var, err)
+	}
+	if keyed == nil {
+		return nil, fmt.Errorf("parsing %s: want a JSON object, got null", ep.Var)
+	}
+	whole := candidate{Source{Data: []byte(val), BaseDir: ep.BaseDir, Origin: ep.Var, Env: ep.Var}}
+	if len(ep.Keys) == 0 {
+		for key := range keyed {
+			if key != "$schema" && !slices.Contains(ep.Except, key) {
+				return []candidate{whole}, nil
+			}
+		}
+		return nil, nil
+	}
+	var out []candidate
+	for _, key := range ep.Keys {
+		raw, ok := keyed[key]
+		if !ok || isJSONNull(raw) {
+			continue
+		}
+		out = append(out, candidate{Source{
+			Data:    raw,
+			BaseDir: ep.BaseDir,
+			Origin:  ep.Var + " (\"" + key + "\" key)",
+			Env:     ep.Var,
+		}})
+	}
+	if len(out) == 0 && ep.AbsentAsEmpty {
+		whole.source.Data = []byte("{}")
+		out = append(out, whole)
 	}
 	return out, nil
 }

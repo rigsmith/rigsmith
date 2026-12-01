@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -28,7 +29,9 @@ import (
 // commit (so the caller can skip changeset-file bookkeeping like deletion and
 // file-based changelog enrichment that only applies to on-disk changesets).
 func (w *Workspace) LoadChangesets(ctx context.Context, pkgs []plugin.Package) (sets []*changeset.Changeset, fromCommits bool, err error) {
-	return w.loadChangesets(ctx, pkgs, false)
+	// A config passed in the environment (a CI wrapper's) is no promise that
+	// the repo has a .changeset/ folder, so there a missing one is no changesets.
+	return w.loadChangesets(ctx, pkgs, w.configEnv != "")
 }
 
 // NarrowSince limits the rest of the run to what a branch adds since ref,
@@ -96,7 +99,8 @@ func (s *sinceScope) keeps(cs *changeset.Changeset) bool {
 // would release (a package listing), not a changesets command: a missing
 // .changeset/ directory reads as no changesets on disk rather than an error,
 // and commit-derived changesets are still read. `status` and `version` keep
-// the strict LoadChangesets, as `changeset status` requires the folder.
+// the strict LoadChangesets, as `changeset status` requires the folder
+// (unless the config came from the environment).
 func (w *Workspace) LoadPendingChangesets(ctx context.Context, pkgs []plugin.Package) (sets []*changeset.Changeset, fromCommits bool, err error) {
 	return w.loadChangesets(ctx, pkgs, true)
 }
@@ -111,8 +115,10 @@ func (w *Workspace) loadChangesets(ctx context.Context, pkgs []plugin.Package, m
 					sets = append(sets, cs)
 				}
 			}
-		case missingDirOK && errors.Is(err, fs.ErrNotExist):
-			// No .changeset/ at all: nothing on disk, and on to commits.
+		case missingDirOK && errors.Is(err, fs.ErrNotExist) && dirMissing(w.ChangesetDir):
+			// No .changeset/ at all: nothing on disk, and on to commits. A
+			// not-exist error for a file inside it (a dangling symlink) is a
+			// changeset that couldn't be read, and still an error.
 		default:
 			return nil, false, fmt.Errorf("reading changesets: %w", err)
 		}
@@ -348,4 +354,11 @@ func (w *Workspace) recordBaselines(ctx context.Context, pkgs []plugin.Package) 
 		}
 	}
 	return out, nil
+}
+
+// dirMissing reports whether dir itself does not exist, as opposed to
+// something inside it.
+func dirMissing(dir string) bool {
+	_, err := os.Stat(dir)
+	return errors.Is(err, fs.ErrNotExist)
 }

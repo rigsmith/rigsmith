@@ -37,7 +37,9 @@ The whole workflow is wired:
   `--release-as <pkg>=<current>` is the first release of a version never
   published or tagged: a changelog entry, no bump)
 - `pre` — enter/exit prerelease mode
-- `config` — `show` / `get` / `set` / `path` / `edit` the `.changeset/config.json`
+- `config` — `show` / `get` / `set` / `path` / `edit` the `.changeset/config.json`;
+  `config path --json` names where the changeset and release configs each resolve
+  from, a file or [`SHIPRIG_CONFIG`](./pipeline#config-from-the-environment)
 - `info`, `ui`
 - `packages` — show every discovered package and what the release does with each
   (its bump, or no change / private / ignored) and include/exclude them via a
