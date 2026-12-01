@@ -46,6 +46,9 @@ type Workspace struct {
 	// branch adds since a ref: loading changesets and graduating a
 	// prerelease's both read it.
 	since *sinceScope
+	// configEnv names the environment variable the config came from
+	// (SHIPRIG_CONFIG or SHIPRIG_CONFIG_DEFAULT), "" for a file or defaults.
+	configEnv string
 }
 
 // Stamps reports whether `version` may write a version into pkg's manifest:
@@ -138,8 +141,9 @@ func Open() (*Workspace, error) {
 	changesetDir := filepath.Join(root, ".changeset")
 
 	cfg := config.Default()
-	if c, err := config.Load(changesetDir); err == nil {
-		cfg = c
+	var configEnv string
+	if c, src, err := config.LoadSource(changesetDir); err == nil {
+		cfg, configEnv = c, src.Env
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
@@ -156,6 +160,7 @@ func Open() (*Workspace, error) {
 		Config:       cfg,
 		Registry:     ecosystem.Default(),
 		Stackspace:   stack,
+		configEnv:    configEnv,
 	}, nil
 }
 

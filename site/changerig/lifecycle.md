@@ -48,11 +48,15 @@ error that lists them; a `.json` + `.jsonc` pair counts as two):
 - a `"changeset"` key inside a `shiprig.jsonc` / `release.jsonc` — so a single
   shiprig config file can carry the changeset config too (see
   [the release pipeline](/shiprig/pipeline#one-file-for-both-tools))
+- a `"changeset"` key inside the `SHIPRIG_CONFIG` environment variable, for CI
+  (see [config from the environment](/shiprig/pipeline#config-from-the-environment));
+  `SHIPRIG_CONFIG_DEFAULT` fills in only when none of the above exists
 
 `.changeset/config.json` keeps the @changesets layout so the JS tool reads it
 too; the alternate names and the `.rig.json` key are rigsmith conveniences.
 `changerig config set` edits whichever single file is in use (when the config
-lives in a `.rig.json` key, edit it there).
+lives in a `.rig.json` key, edit it there; when it comes from an environment
+variable, `set` and `edit` refuse).
 
 ## `add`
 

@@ -76,7 +76,7 @@ func newRootCmd() *cobra.Command {
 		commands.NewStatusCmd(),
 		commands.NewVersionCmd(),
 		commands.NewInfoCmd(),
-		commands.NewConfigCmd(),
+		commands.NewConfigCmd(releaseConfigSpec),
 		commands.NewUICmd(releaseMenuItems()...),
 		commands.NewPreCmd(),
 		newPackagesCmd(),

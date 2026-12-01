@@ -245,3 +245,166 @@ func TestFind_DanglingSymlinkSurfacesError(t *testing.T) {
 		t.Fatalf("a dangling .rig.json symlink should surface an error naming it, got %v", err)
 	}
 }
+
+// envSpec is spec plus an environment source and an environment fallback.
+func envSpec(root string) Spec {
+	s := spec(root)
+	s.Env = []EnvProbe{{Var: "CFGFIND_TEST_CONFIG", Except: []string{"changeset"}, BaseDir: root}}
+	s.DefaultEnv = []EnvProbe{{Var: "CFGFIND_TEST_DEFAULT", Except: []string{"changeset"}, BaseDir: root}}
+	return s
+}
+
+// A set variable is the config, with its name as the origin and the root as
+// the base for relative refs; an unset or blank one is not a source.
+func TestFind_EnvIsASource(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CFGFIND_TEST_CONFIG", `{"tool":"env", /* JSONC */ }`)
+
+	src, err := Find(envSpec(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src == nil || !strings.Contains(string(src.Data), `"env"`) {
+		t.Fatalf("want the variable's value, got %+v", src)
+	}
+	if src.Env != "CFGFIND_TEST_CONFIG" || src.Origin != "CFGFIND_TEST_CONFIG" || src.Path != "" || src.File != "" {
+		t.Errorf("source = %+v, want an env source with no file", src)
+	}
+	if src.BaseDir != root {
+		t.Errorf("BaseDir = %q, want %q", src.BaseDir, root)
+	}
+
+	t.Setenv("CFGFIND_TEST_CONFIG", "  \n")
+	if src, err := Find(envSpec(root)); err != nil || src != nil {
+		t.Fatalf("a blank variable should not be a source: src=%+v err=%v", src, err)
+	}
+}
+
+// The variable counts toward "at most one": with a file as well, the error
+// names both.
+func TestFind_EnvConflictsWithAFile(t *testing.T) {
+	for _, where := range []string{"file", "rig key"} {
+		t.Run(where, func(t *testing.T) {
+			root := t.TempDir()
+			if where == "file" {
+				write(t, root, "shiprig.json", `{}`)
+			} else {
+				write(t, root, ".rig.json", `{"release":{}}`)
+			}
+			t.Setenv("CFGFIND_TEST_CONFIG", `{"tool":"env"}`)
+
+			_, err := Find(envSpec(root))
+			if err == nil {
+				t.Fatal("want a conflict error")
+			}
+			for _, want := range []string{"multiple", "CFGFIND_TEST_CONFIG", filepath.Join(root, map[string]string{"file": "shiprig.json", "rig key": ".rig.json"}[where])} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should name %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// A value that isn't a JSON object is loud, and names the variable.
+func TestFind_EnvParseErrorNamesTheVariable(t *testing.T) {
+	for _, name := range []string{"CFGFIND_TEST_CONFIG", "CFGFIND_TEST_DEFAULT"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, `{"tool":`)
+			_, err := Find(envSpec(t.TempDir()))
+			if err == nil || !strings.Contains(err.Error(), "parsing "+name) {
+				t.Fatalf("err = %v, want a parse error naming %s", err, name)
+			}
+		})
+	}
+}
+
+// The fallback applies only when nothing else exists, and never conflicts.
+func TestFind_DefaultEnvOnlyWhenNothingElse(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CFGFIND_TEST_DEFAULT", `{"tool":"fallback"}`)
+
+	src, err := Find(envSpec(root))
+	if err != nil || src == nil || src.Env != "CFGFIND_TEST_DEFAULT" || src.Origin != "CFGFIND_TEST_DEFAULT" {
+		t.Fatalf("alone, the fallback should be used: src=%+v err=%v", src, err)
+	}
+
+	t.Setenv("CFGFIND_TEST_CONFIG", `{"tool":"env"}`)
+	src, err = Find(envSpec(root))
+	if err != nil || src == nil || src.Env != "CFGFIND_TEST_CONFIG" {
+		t.Fatalf("the variable should win over the fallback without conflict: src=%+v err=%v", src, err)
+	}
+
+	t.Setenv("CFGFIND_TEST_CONFIG", "")
+	write(t, root, "release.json", `{"tool":"file"}`)
+	src, err = Find(envSpec(root))
+	if err != nil || src == nil || src.Path != filepath.Join(root, "release.json") {
+		t.Fatalf("a file should win over the fallback without conflict: src=%+v err=%v", src, err)
+	}
+
+	// Not even read when it isn't needed: a broken fallback doesn't fail a repo
+	// that has its own config.
+	t.Setenv("CFGFIND_TEST_DEFAULT", `not json`)
+	if _, err := Find(envSpec(root)); err != nil {
+		t.Fatalf("an unused fallback should not be parsed: %v", err)
+	}
+}
+
+// With Keys, the config is a key inside the value, as a KeyedProbe reads one
+// inside a file; a value without the key is no source.
+func TestFind_EnvKeyed(t *testing.T) {
+	root := t.TempDir()
+	s := spec(root)
+	s.Env = []EnvProbe{{Var: "CFGFIND_TEST_CONFIG", Keys: []string{"changeset"}, BaseDir: root}}
+
+	t.Setenv("CFGFIND_TEST_CONFIG", `{"steps":{}, "changeset":{"baseBranch":"trunk"}}`)
+	src, err := Find(s)
+	if err != nil || src == nil {
+		t.Fatalf("want the keyed value: src=%+v err=%v", src, err)
+	}
+	if string(src.Data) != `{"baseBranch":"trunk"}` || src.Env != "CFGFIND_TEST_CONFIG" || src.Origin != `CFGFIND_TEST_CONFIG ("changeset" key)` {
+		t.Errorf("source = %+v (data %s)", src, src.Data)
+	}
+
+	t.Setenv("CFGFIND_TEST_CONFIG", `{"steps":{}}`)
+	if src, err := Find(s); err != nil || src != nil {
+		t.Fatalf("without the key there is no source: src=%+v err=%v", src, err)
+	}
+}
+
+// Without Keys, the value is a source only when it has a key of its own: one
+// holding just "$schema" and the excepted (other tool's) key is not, so it
+// can't conflict with this tool's files.
+func TestFind_EnvWholeValueNeedsAKeyOfItsOwn(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "release.json", `{"tool":"file"}`)
+	for _, val := range []string{`{}`, `{"$schema":"x"}`, `{"$schema":"x", "changeset":{"baseBranch":"main"}}`} {
+		t.Setenv("CFGFIND_TEST_CONFIG", val)
+		src, err := Find(envSpec(root))
+		if err != nil || src == nil || src.Env != "" {
+			t.Errorf("%s: want the file, no conflict: src=%+v err=%v", val, src, err)
+		}
+	}
+	t.Setenv("CFGFIND_TEST_CONFIG", `{"changeset":{}, "steps":{}}`)
+	if _, err := Find(envSpec(root)); err == nil {
+		t.Error("a key of its own makes it a source, which conflicts with the file")
+	}
+}
+
+// AbsentAsEmpty makes a value without the key an empty config, not no source;
+// a value with the key is still that key.
+func TestFind_EnvAbsentAsEmpty(t *testing.T) {
+	root := t.TempDir()
+	s := spec(root)
+	s.DefaultEnv = []EnvProbe{{Var: "CFGFIND_TEST_DEFAULT", Keys: []string{"changeset"}, AbsentAsEmpty: true, BaseDir: root}}
+
+	t.Setenv("CFGFIND_TEST_DEFAULT", `{"steps":{}}`)
+	src, err := Find(s)
+	if err != nil || src == nil || string(src.Data) != "{}" || src.Origin != "CFGFIND_TEST_DEFAULT" {
+		t.Fatalf("want an empty config from the variable: src=%+v err=%v", src, err)
+	}
+	t.Setenv("CFGFIND_TEST_DEFAULT", `{"changeset":{"baseBranch":"trunk"}}`)
+	if src, err := Find(s); err != nil || src == nil || string(src.Data) != `{"baseBranch":"trunk"}` {
+		t.Fatalf("want the key's value: src=%+v err=%v", src, err)
+	}
+}

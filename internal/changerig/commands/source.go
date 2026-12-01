@@ -28,7 +28,9 @@ import (
 // commit (so the caller can skip changeset-file bookkeeping like deletion and
 // file-based changelog enrichment that only applies to on-disk changesets).
 func (w *Workspace) LoadChangesets(ctx context.Context, pkgs []plugin.Package) (sets []*changeset.Changeset, fromCommits bool, err error) {
-	return w.loadChangesets(ctx, pkgs, false)
+	// A config passed in the environment (a CI wrapper's) is no promise that
+	// the repo has a .changeset/ folder, so there a missing one is no changesets.
+	return w.loadChangesets(ctx, pkgs, w.configEnv != "")
 }
 
 // NarrowSince limits the rest of the run to what a branch adds since ref,
@@ -96,7 +98,8 @@ func (s *sinceScope) keeps(cs *changeset.Changeset) bool {
 // would release (a package listing), not a changesets command: a missing
 // .changeset/ directory reads as no changesets on disk rather than an error,
 // and commit-derived changesets are still read. `status` and `version` keep
-// the strict LoadChangesets, as `changeset status` requires the folder.
+// the strict LoadChangesets, as `changeset status` requires the folder
+// (unless the config came from the environment).
 func (w *Workspace) LoadPendingChangesets(ctx context.Context, pkgs []plugin.Package) (sets []*changeset.Changeset, fromCommits bool, err error) {
 	return w.loadChangesets(ctx, pkgs, true)
 }

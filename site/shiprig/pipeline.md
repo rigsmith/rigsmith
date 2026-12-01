@@ -626,6 +626,9 @@ pair counts as two); with none, the built-in defaults run.
 }
 ```
 
+- the top level of the `SHIPRIG_CONFIG` environment variable, when it has a key
+  besides `changeset` (see [config from the environment](#config-from-the-environment))
+
 `shiprig release --config <file>` overrides discovery with an explicit path.
 
 ### One file for both tools
@@ -651,6 +654,49 @@ Both tools read whichever file you choose. If you end up with two files,
 `shiprig doctor` flags it and offers to **merge them into one
 `.changeset/shiprig.jsonc`**. Defining the *same* config in two places is a loud
 error (shiprig never guesses).
+
+### Config from the environment
+
+A CI wrapper that takes settings from its workflow file — the
+[shiprig GitHub Action](https://github.com/rigsmith/shiprig-action), say — has
+no file to write them to. It passes them in an environment variable instead,
+as JSON or JSONC in the same shape as a unified `shiprig.jsonc`:
+
+```sh
+SHIPRIG_CONFIG='{"order": ["version", "publish", "tag"], "changeset": {"baseBranch": "trunk"}}'
+```
+
+- **`SHIPRIG_CONFIG`** is one more location, not an override. Its `changeset`
+  key is a changeset config source, and its other top-level keys (`$schema`
+  aside) are a release config source, but only when there is at least one. Each
+  half counts against its own kind only: a `SHIPRIG_CONFIG` with just a
+  `changeset` key sits happily beside a repo's `release.jsonc`, while one that
+  also sets `order` stops with the usual "multiple sources" error naming both.
+- **`SHIPRIG_CONFIG_DEFAULT`** has the same shape and fills in only where the
+  repo (and `SHIPRIG_CONFIG`) configure nothing, so it never conflicts. Its
+  changeset half counts even without the key: `SHIPRIG_CONFIG_DEFAULT='{}'`
+  makes an unconfigured repo plan on the defaults, so `shiprig status` exits 0
+  instead of "not set up here yet". Its release half applies only when it has
+  keys.
+
+Relative paths inside either (a step's `script.file`) resolve against the
+workspace root, and a parse error names the variable. A blank variable is the
+same as an unset one. With the changeset config from the environment, a repo
+with no `.changeset/` folder reads as having no changesets rather than an error,
+and `config set` / `config edit` refuse, since there is no file to write.
+
+`shiprig config path` prints `SHIPRIG_CONFIG` or `SHIPRIG_CONFIG_DEFAULT` when
+the changeset config comes from one. `shiprig config path --json` reports both
+halves for a script, and fails on a conflict or a parse error:
+
+```sh
+$ shiprig config path --json
+{"changeset":"SHIPRIG_CONFIG","release":"/repo/.changeset/release.jsonc"}
+```
+
+Each value is a file path, `.rig.json ("…" key)` style origin, the name of a
+variable, or `null` when that config has no source and runs on the defaults.
+`shiprig doctor`'s config-layout check looks at the repo's files only.
 
 ## Desktop apps with Velopack
 

@@ -50,9 +50,14 @@ func lookupKey(name string) (settableKey, bool) {
 	return settableKey{}, false
 }
 
+// ReleaseSpec gives the release config's allowed locations for a workspace,
+// which only shiprig knows; changerig passes nil.
+type ReleaseSpec func(root, changesetDir string) cfgfind.Spec
+
 // NewConfigCmd builds the uniform `config` command group: get / set / path /
-// edit / show over .changeset/config.json.
-func NewConfigCmd() *cobra.Command {
+// edit / show over .changeset/config.json. With release, `config path --json`
+// reports where the release config resolves from as well.
+func NewConfigCmd(release ReleaseSpec) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "View or change .changeset/config.json",
@@ -69,7 +74,7 @@ func NewConfigCmd() *cobra.Command {
 		newConfigShowCmd(),
 		newConfigGetCmd(),
 		newConfigSetCmd(),
-		newConfigPathCmd(),
+		newConfigPathCmd(release),
 		newConfigEditCmd(),
 	)
 	return cmd
@@ -79,17 +84,26 @@ func NewConfigCmd() *cobra.Command {
 // allowed locations (a file or an inline .rig.json key). changesetDir is the
 // canonical .changeset path; src is nil when no config exists yet.
 func resolveConfigSource() (src *cfgfind.Source, changesetDir string, err error) {
-	cwd, err := os.Getwd()
+	changesetDir, err = findChangesetDir()
 	if err != nil {
 		return nil, "", err
+	}
+	src, err = cfgfind.Find(config.Spec(changesetDir))
+	return src, changesetDir, err
+}
+
+// findChangesetDir is the canonical .changeset path of the workspace holding
+// the working directory.
+func findChangesetDir() (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
 	}
 	root, err := FindRoot(cwd)
 	if err != nil {
-		return nil, "", err
+		return "", err
 	}
-	changesetDir = filepath.Join(root, ".changeset")
-	src, err = cfgfind.Find(config.Spec(changesetDir))
-	return src, changesetDir, err
+	return filepath.Join(root, ".changeset"), nil
 }
 
 // configFile resolves the config FILE for read/write operations. It targets the
@@ -105,6 +119,8 @@ func configFile() (string, error) {
 	switch {
 	case src == nil:
 		return filepath.Join(changesetDir, "config.json"), nil // canonical default
+	case src.Env != "":
+		return "", fmt.Errorf("changeset config comes from the %s environment variable, not a file — change it where that is set", src.Env)
 	case src.Path == "":
 		return "", fmt.Errorf("changeset config lives in %s — edit it there", src.Origin)
 	default:
@@ -234,12 +250,16 @@ func newConfigSetCmd() *cobra.Command {
 	}
 }
 
-func newConfigPathCmd() *cobra.Command {
-	return &cobra.Command{
+func newConfigPathCmd(release ReleaseSpec) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "path",
 		Short: "Print where the config is resolved from",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if asJSON {
+				return writeConfigOrigins(cmd.OutOrStdout(), release)
+			}
 			src, changesetDir, err := resolveConfigSource()
 			if err != nil {
 				return err
@@ -249,10 +269,56 @@ func newConfigPathCmd() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), filepath.Join(changesetDir, "config.json"))
 				return nil
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), src.Origin) // a file path, or `.rig.json ("changerig" key)`
+			fmt.Fprintln(cmd.OutOrStdout(), sourceName(src))
 			return nil
 		},
 	}
+	if release != nil {
+		cmd.Flags().BoolVar(&asJSON, "json", false, `print {"changeset": …, "release": …}, each a file path, SHIPRIG_CONFIG, SHIPRIG_CONFIG_DEFAULT, or null (for scripts)`)
+	}
+	return cmd
+}
+
+// sourceName is how `config path` names a resolved source: a file path,
+// `.rig.json ("changerig" key)`, or just the environment variable's name —
+// which shiprig-action compares against to tell a shiprig that reads it from
+// one that doesn't.
+func sourceName(src *cfgfind.Source) string {
+	if src.Env != "" {
+		return src.Env
+	}
+	return src.Origin
+}
+
+// writeConfigOrigins prints where the changeset and release configs resolve
+// from, null for one with no source (defaults). Either resolving with an error
+// — two sources, an unparseable variable — fails the command.
+func writeConfigOrigins(w io.Writer, release ReleaseSpec) error {
+	changesetDir, err := findChangesetDir()
+	if err != nil {
+		return err
+	}
+	out := map[string]*string{}
+	for _, kind := range []struct {
+		key  string
+		spec cfgfind.Spec
+	}{
+		{"changeset", config.Spec(changesetDir)},
+		{"release", release(filepath.Dir(changesetDir), changesetDir)},
+	} {
+		src, err := cfgfind.Find(kind.spec)
+		if err != nil {
+			return err
+		}
+		out[kind.key] = nil
+		if src != nil {
+			name := sourceName(src)
+			out[kind.key] = &name
+		}
+	}
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(out)
 }
 
 func newConfigEditCmd() *cobra.Command {

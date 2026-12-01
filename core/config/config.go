@@ -548,18 +548,33 @@ func Parse(data []byte) (*Config, error) {
 
 // Load resolves and parses the changeset config for the repo whose changeset
 // dir is changesetDir. The config may live at .changeset/{config,changerig}.{jsonc,json},
-// ./changerig.{jsonc,json}, or a "changerig"/"changeset" key in .rig.json — at
-// most one. None returns fs.ErrNotExist (callers fall back to defaults); more
+// ./changerig.{jsonc,json}, a "changerig"/"changeset" key in .rig.json, or
+// the SHIPRIG_CONFIG variable — at most one (SHIPRIG_CONFIG_DEFAULT fills in
+// when there is none). None returns fs.ErrNotExist (callers fall back to defaults); more
 // than one is an error naming each, so a misconfiguration is loud, not guessed.
 func Load(changesetDir string) (*Config, error) {
+	cfg, _, err := LoadSource(changesetDir)
+	return cfg, err
+}
+
+// LoadSource is Load, also returning the source the config was resolved from.
+func LoadSource(changesetDir string) (*Config, *cfgfind.Source, error) {
 	src, err := cfgfind.Find(Spec(changesetDir))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if src == nil {
-		return nil, fs.ErrNotExist
+		return nil, nil, fs.ErrNotExist
 	}
-	return Parse(src.Data)
+	cfg, err := Parse(src.Data)
+	if err != nil {
+		if src.Env != "" {
+			// A file's name is in the user's hands already; a variable's isn't.
+			err = fmt.Errorf("%s: %w", src.Origin, err)
+		}
+		return nil, nil, err
+	}
+	return cfg, src, nil
 }
 
 // Spec is the changeset config's allowed locations — for the resolver and the
@@ -583,8 +598,23 @@ func Spec(changesetDir string) cfgfind.Spec {
 		},
 		RigPath: filepath.Join(root, ".rig.json"),
 		RigKeys: []string{"changerig", "changeset"},
+		// Or under the `changeset` key of an environment variable in the
+		// shiprig.jsonc shape, for a CI wrapper (shiprig-action) with settings
+		// from its workflow file: SHIPRIG_CONFIG is one more source, and
+		// SHIPRIG_CONFIG_DEFAULT applies only when there is none — as an empty
+		// config even without the key, so setting it at all means "configured".
+		Env:        []cfgfind.EnvProbe{{Var: EnvConfig, Keys: []string{"changeset"}, BaseDir: root}},
+		DefaultEnv: []cfgfind.EnvProbe{{Var: EnvConfigDefault, Keys: []string{"changeset"}, BaseDir: root, AbsentAsEmpty: true}},
 	}
 }
+
+// The environment variables that may carry shiprig's config inline, in the
+// unified shiprig.jsonc shape: the release pipeline at the top level, the
+// changeset config under a `changeset` key.
+const (
+	EnvConfig        = "SHIPRIG_CONFIG"
+	EnvConfigDefault = "SHIPRIG_CONFIG_DEFAULT"
+)
 
 // ChangelogSpec interprets the polymorphic `changelog` config value and returns
 // the generator id: false/null/absent → "default"; a string → that string; a
