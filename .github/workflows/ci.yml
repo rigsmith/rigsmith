@@ -208,7 +208,10 @@ jobs:
           - name: windows
             os: blacksmith-4vcpu-windows-2025
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # Setup and compile ~4, main tests up to 20 (-timeout below), ./ui, then
+    # compatibility up to 10, plus margin, so Go reports a timeout before the job
+    # limit cuts it off (FOX-QVQTD6).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -242,7 +245,8 @@ jobs:
       - name: Test
         env:
           CLAUDERIG_E2E: '1' # synthetic fixtures only; real-data scan has its own gate
-        run: go test ./... -count=1
+        # 20m, not the default 10m: rig/cli is ~9 min on 4-vCPU Windows (FOX-QVQTD6).
+        run: go test ./... -count=1 -timeout=20m
 
       # A separate module: `go test ./...` above does not reach it. See the
       # same step in test (linux) for what that cost us. Here it matters most —
