@@ -3,10 +3,11 @@ package hooks
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/rigsmith/rigsmith/core/gitexec"
 )
 
 func canonicalHookPath(path string) (string, error) {
@@ -97,17 +98,18 @@ func rejectGitMetadata(root, target string) error {
 	var metadata []os.FileInfo
 	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
 		for _, flag := range []string{"--git-dir", "--git-common-dir"} {
-			cmd := exec.Command("git", "-C", root, "rev-parse", flag)
+			cmd := gitexec.Command("-C", root, "rev-parse", flag)
 			// Bind discovery to root/.git, not a repository selected by the caller.
-			cmd.Env = make([]string, 0, len(os.Environ()))
+			env := make([]string, 0, len(os.Environ()))
 			for _, entry := range os.Environ() {
 				key, _, _ := strings.Cut(entry, "=")
 				switch strings.ToUpper(key) {
 				case "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CEILING_DIRECTORIES":
 					continue
 				}
-				cmd.Env = append(cmd.Env, entry)
+				env = append(env, entry)
 			}
+			gitexec.SetEnv(cmd, env)
 			raw, err := cmd.Output()
 			if err != nil {
 				return fmt.Errorf("cannot resolve git metadata: %w", err)

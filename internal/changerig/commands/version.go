@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -16,6 +15,7 @@ import (
 	"github.com/rigsmith/rigsmith/core/changelog"
 	"github.com/rigsmith/rigsmith/core/changeset"
 	"github.com/rigsmith/rigsmith/core/config"
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/core/gitutil"
 	"github.com/rigsmith/rigsmith/core/mdfmt"
 	"github.com/rigsmith/rigsmith/core/planner"
@@ -905,7 +905,7 @@ func (t *fileTxn) rollback() {
 // changelog resolver and the formatter dispatch.
 func execRunner(cmd *cobra.Command) func(dir, name string, args ...string) (string, error) {
 	return func(dir, name string, args ...string) (string, error) {
-		c := exec.CommandContext(cmd.Context(), name, args...)
+		c := gitexec.Program(cmd.Context(), name, args...)
 		c.Dir = dir
 		out, err := c.CombinedOutput()
 		return string(out), err

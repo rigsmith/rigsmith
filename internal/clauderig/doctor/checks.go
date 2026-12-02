@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rigsmith/rigsmith/core/confkit"
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/core/gitrepo"
 	"github.com/rigsmith/rigsmith/core/pathmap"
 	"github.com/rigsmith/rigsmith/internal/agentrig/ghrepo"
@@ -458,7 +459,7 @@ func primaryCheckout(root string) string {
 	if root == "" {
 		return root
 	}
-	out, err := exec.Command("git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
+	out, err := gitexec.Command("-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir").Output()
 	if err != nil {
 		return root
 	}
@@ -488,12 +489,12 @@ func ensureIgnored(root, entry string) error {
 func look(bin string) bool { _, err := exec.LookPath(bin); return err == nil }
 
 func runOut(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	out, err := gitexec.Program(ctx, name, args...).Output()
 	return string(out), err
 }
 
 func runCombined(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	out, err := gitexec.Program(ctx, name, args...).CombinedOutput()
 	return string(out), err
 }
 

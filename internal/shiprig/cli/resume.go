@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/internal/shiprig/pipeline"
 )
 
@@ -34,7 +34,7 @@ type resumeState struct {
 // resumeStatePath returns the state file's path, or "" outside a git
 // repository (there is then no state, and no guard).
 func resumeStatePath(ctx context.Context, root string) string {
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--absolute-git-dir").Output()
+	out, err := gitexec.CommandContext(ctx, "-C", root, "rev-parse", "--absolute-git-dir").Output()
 	if err != nil {
 		return ""
 	}

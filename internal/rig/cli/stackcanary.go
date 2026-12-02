@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/spf13/cobra"
 )
 
@@ -565,8 +566,8 @@ func stackCanaryMembers(result stackCanaryResult) string {
 }
 
 var stackCanaryRun = func(ctx context.Context, root, program string, args ...string) error {
-	p := exec.CommandContext(ctx, program, args...)
+	p := gitexec.Program(ctx, program, args...)
 	p.Dir = root
-	p.Env = append(stackCanaryEnv(), "RIG_STACK_CI_VERIFIED=1", "GIT_AUTHOR_NAME=rig", "GIT_AUTHOR_EMAIL=rig@localhost", "GIT_COMMITTER_NAME=rig", "GIT_COMMITTER_EMAIL=rig@localhost")
+	gitexec.SetEnv(p, append(stackCanaryEnv(), "RIG_STACK_CI_VERIFIED=1", "GIT_AUTHOR_NAME=rig", "GIT_AUTHOR_EMAIL=rig@localhost", "GIT_COMMITTER_NAME=rig", "GIT_COMMITTER_EMAIL=rig@localhost"))
 	return p.Run()
 }

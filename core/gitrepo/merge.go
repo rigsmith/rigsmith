@@ -4,11 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/rigsmith/rigsmith/core/gitexec"
 )
 
 // FetchMerge fetches remote/branch and merges it into the current branch (a real
@@ -261,7 +262,7 @@ func (r *Repo) AbortMerge(ctx context.Context) error {
 
 // runGitInteractive runs git attached to the real terminal (for mergetool).
 func runGitInteractive(ctx context.Context, dir string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = dir
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout

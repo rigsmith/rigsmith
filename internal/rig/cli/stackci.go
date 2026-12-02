@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/internal/agentrig/ghrepo"
 	"github.com/spf13/cobra"
 )
@@ -368,9 +369,9 @@ func newStackCICmd() *cobra.Command {
 }
 
 func stackCIGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	p := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects"}, args...)...)
+	p := gitexec.CommandContext(ctx, append([]string{"--no-replace-objects"}, args...)...)
 	p.Dir = dir
-	p.Env = append(os.Environ(), "GIT_AUTHOR_NAME=rig CI", "GIT_AUTHOR_EMAIL=ci@localhost", "GIT_COMMITTER_NAME=rig CI", "GIT_COMMITTER_EMAIL=ci@localhost")
+	gitexec.SetEnv(p, append(os.Environ(), "GIT_AUTHOR_NAME=rig CI", "GIT_AUTHOR_EMAIL=ci@localhost", "GIT_COMMITTER_NAME=rig CI", "GIT_COMMITTER_EMAIL=ci@localhost"))
 	var stderr bytes.Buffer
 	p.Stderr = &stderr
 	b, e := p.Output()
@@ -391,7 +392,7 @@ func stackCIMaterializeRef(ctx context.Context, checkout, dest, ref string) erro
 	if err != nil {
 		return err
 	}
-	batch := exec.CommandContext(ctx, "git", "--no-replace-objects", "cat-file", "--batch")
+	batch := gitexec.CommandContext(ctx, "--no-replace-objects", "cat-file", "--batch")
 	batch.Dir = checkout
 	input, err := batch.StdinPipe()
 	if err != nil {
