@@ -55,15 +55,16 @@ var (
 	// project that never packs carries them quite legitimately.
 	packageMetadataRe = regexp.MustCompile(`<Package(?:ProjectUrl|LicenseExpression|LicenseFile|LicenseUrl|Icon|IconUrl|ReadmeFile|Tags|ReleaseNotes|Description|RequireLicenseAcceptance)\s*>` +
 		`|\bPack\s*=\s*"[Tt]rue"`)
+	// Microsoft.NET.Test.Sdk marks a project as a test project (IsTestProject),
+	// and NuGet's pack targets default a test project's IsPackable to false.
+	// Read from the csproj only, where `dotnet new` and every test template
+	// put it.
+	testSdkRe = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"Microsoft\.NET\.Test\.Sdk"`)
 	// A project whose version is MinVer's to compute says so in one of two
 	// ways: the package reference — a PackageReference in the project, or a
 	// GlobalPackageReference in a Directory.Packages.props under Central
 	// Package Management — or any of the MinVer* properties that tune it
 	// (MinVerTagPrefix, MinVerMinimumMajorMinor, …) in a props file.
-	// Microsoft.NET.Test.Sdk marks a project as a test project (IsTestProject),
-	// and NuGet's pack targets default a test project's IsPackable to false. Read from the csproj only,
-	// where `dotnet new` and every test template put it.
-	testSdkRe        = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"Microsoft\.NET\.Test\.Sdk"`)
 	minVerRe         = regexp.MustCompile(`<(?:Global)?PackageReference[^>]*\bInclude\s*=\s*"MinVer"|<MinVer[A-Za-z]*[\s>]`)
 	projectRefRe     = regexp.MustCompile(`<ProjectReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
 	packageRefRe     = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
