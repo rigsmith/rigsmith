@@ -247,8 +247,7 @@ func TestStackSetupLocalSeedUnderHashDirectory(t *testing.T) {
 	}
 	root := filepath.Join(parent, "stack")
 	mustGitStack(t, parent, "clone", source, root)
-	mustGitStack(t, root, "config", "user.name", "test")
-	mustGitStack(t, root, "config", "user.email", "t@t")
+	setGitIdentity(t, root, "test", "t@t")
 	seed := filepath.Join(parent, "seed.git")
 	mustGitStack(t, parent, "init", "--bare", "--initial-branch=main", seed)
 	chdir(t, root)

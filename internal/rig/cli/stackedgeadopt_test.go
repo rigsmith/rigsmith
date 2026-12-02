@@ -24,14 +24,54 @@ type edgeAdoptFixture struct {
 	requests                             int
 }
 
+var (
+	edgeAdoptTemplates [2]fixtureTemplate[edgeAdoptFixture]
+	edgeAdoptGit       reboundGitServer
+)
+
 func newEdgeAdoptFixture(t *testing.T, conflict bool) *edgeAdoptFixture {
 	t.Helper()
-	f := &edgeAdoptFixture{ws: t.TempDir(), source: t.TempDir()}
-	f.git = newGitServer(t, t.TempDir())
+	template := &edgeAdoptTemplates[0]
+	if conflict {
+		template = &edgeAdoptTemplates[1]
+	}
+	root, ids := template.copy(t, func(t *testing.T, root string) edgeAdoptFixture { return buildEdgeAdoptTemplate(t, root, conflict) })
+	f := &edgeAdoptFixture{ws: filepath.Join(root, "ws"), source: filepath.Join(root, "source"), base: ids.base, cursor: ids.cursor, head: ids.head, imported: ids.imported, extra: ids.extra}
+	f.git = edgeAdoptGit.bind(t, filepath.Join(root, "server"))
+	f.upstream, f.fork, f.headRepo = f.git.path("acme/Lib"), f.git.path("you/Lib"), f.git.path("contributor/Lib")
+	f.pr.Number, f.pr.State, f.pr.Head.SHA, f.pr.Head.Repo.FullName = 7, "open", f.head, "contributor/Lib"
+	f.pr.Base.Ref = "main"
+	f.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.requests++
+		if r.Method != "GET" || r.URL.Path != "/repos/acme/Lib/pulls/7" {
+			t.Errorf("unexpected API request: %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(f.pr)
+	}))
+	t.Cleanup(f.api.Close)
+	t.Setenv("GITHUB_API_URL", f.api.URL)
+	t.Setenv("GITHUB_TOKEN", "read-only-test-token")
+	chdir(t, f.ws)
+	return f
+}
+
+// buildEdgeAdoptTemplate makes the upstream, fork, contributor repository and
+// stackspace every edge adopt test starts from. Its manifest names the
+// server's address, so the server is one that each copy rebinds.
+func buildEdgeAdoptTemplate(t *testing.T, root string, conflict bool) edgeAdoptFixture {
+	t.Helper()
+	f := &edgeAdoptFixture{ws: filepath.Join(root, "ws"), source: filepath.Join(root, "source")}
+	for _, dir := range []string{f.ws, f.source} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.git = edgeAdoptGit.bind(t, filepath.Join(root, "server"))
 	f.upstream, f.fork, f.headRepo = f.git.bare(t, "acme/Lib"), f.git.bare(t, "you/Lib"), f.git.bare(t, "contributor/Lib")
 	mustGitStack(t, f.source, "init", "-q", "-b", "main")
-	mustGitStack(t, f.source, "config", "user.name", "test")
-	mustGitStack(t, f.source, "config", "user.email", "test@localhost")
+	setGitIdentity(t, f.source, "test", "test@localhost")
 	f.write(t, f.source, "fix.txt", "original\n")
 	f.commit(t, f.source, "base")
 	f.base = strings.TrimSpace(mustGitStack(t, f.source, "rev-parse", "HEAD"))
@@ -54,8 +94,7 @@ func newEdgeAdoptFixture(t *testing.T, conflict bool) *edgeAdoptFixture {
 	mustGitStack(t, f.source, "push", "-q", f.headRepo, "HEAD:refs/heads/unrelated", "HEAD:refs/tags/unrelated")
 
 	mustGitStack(t, f.ws, "init", "-q", "-b", "main")
-	mustGitStack(t, f.ws, "config", "user.name", "test")
-	mustGitStack(t, f.ws, "config", "user.email", "test@localhost")
+	setGitIdentity(t, f.ws, "test", "test@localhost")
 	// A real cursor is unfiltered upstream history, separate from the fused
 	// import commit. Adoption must merge against this, not the integration tree.
 	mustGitStack(t, f.ws, "fetch", "-q", "--no-write-fetch-head", f.upstream, f.cursor)
@@ -78,22 +117,7 @@ func newEdgeAdoptFixture(t *testing.T, conflict bool) *edgeAdoptFixture {
 	f.write(t, f.ws, "app/keep.txt", "sibling on integration line\n")
 	f.write(t, f.ws, "README.md", "root on integration line\n")
 	f.commit(t, f.ws, "other integration content")
-	f.pr.Number, f.pr.State, f.pr.Head.SHA, f.pr.Head.Repo.FullName = 7, "open", f.head, "contributor/Lib"
-	f.pr.Base.Ref = "main"
-	f.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.requests++
-		if r.Method != "GET" || r.URL.Path != "/repos/acme/Lib/pulls/7" {
-			t.Errorf("unexpected API request: %s %s", r.Method, r.URL)
-			http.NotFound(w, r)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(f.pr)
-	}))
-	t.Cleanup(f.api.Close)
-	t.Setenv("GITHUB_API_URL", f.api.URL)
-	t.Setenv("GITHUB_TOKEN", "read-only-test-token")
-	chdir(t, f.ws)
-	return f
+	return *f
 }
 
 func (f *edgeAdoptFixture) write(t *testing.T, root, name, content string) {

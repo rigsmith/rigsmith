@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -82,8 +81,7 @@ func TestStackTopicTogether(t *testing.T) {
 	os.MkdirAll(root, 0755)
 	os.MkdirAll(repos, 0755)
 	mustGitStack(t, root, "init", "-q")
-	mustGitStack(t, root, "config", "user.name", "test")
-	mustGitStack(t, root, "config", "user.email", "test@example.com")
+	setGitIdentity(t, root, "test", "test@example.com")
 	os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/topic\n\ngo 1.23\n"), 0644)
 	base := map[string]string{
 		"app": "package app\nimport (\"testing\"; \"example.test/topic/lib\")\nfunc TestContract(t *testing.T) { if lib.Version() != \"v1\" { t.Fatal(\"contract\") } }\n",
@@ -100,8 +98,7 @@ func TestStackTopicTogether(t *testing.T) {
 		source := filepath.Join(work, n)
 		os.Mkdir(source, 0755)
 		mustGitStack(t, source, "init", "-q")
-		mustGitStack(t, source, "config", "user.name", "test")
-		mustGitStack(t, source, "config", "user.email", "test@example.com")
+		setGitIdentity(t, source, "test", "test@example.com")
 		os.WriteFile(filepath.Join(source, file[n]), []byte(changed[n]), 0644)
 		mustGitStack(t, source, "add", ".")
 		mustGitStack(t, source, "commit", "-qm", "topic")
@@ -163,8 +160,7 @@ func TestStackTopicCIFlow(t *testing.T) {
 	for _, n := range []string{"app", "lib"} {
 		dir := filepath.Join(work, n)
 		mustGitStack(t, work, "clone", stackTopicFileURL(srv.path("acme/"+n)), dir)
-		mustGitStack(t, dir, "config", "user.name", "test")
-		mustGitStack(t, dir, "config", "user.email", "test@example.com")
+		setGitIdentity(t, dir, "test", "test@example.com")
 		m.LastSync[n] = strings.TrimSpace(mustGitStack(t, dir, "rev-parse", "HEAD"))
 		os.WriteFile(filepath.Join(dir, "topic-head"), []byte(n), 0644)
 		mustGitStack(t, dir, "add", ".")
@@ -204,14 +200,7 @@ func TestStackTopicCIFlow(t *testing.T) {
 	os.WriteFile(filepath.Join(checkout, "rig.stack.jsonc"), data, 0644)
 	mustGitStack(t, checkout, "add", ".")
 	mustGitStack(t, checkout, "commit", "-qm", "manifest")
-	exe := filepath.Join(work, "rig")
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	p := exec.Command("go", "build", "-o", exe, "../../../cmd/rig")
-	if out, err := p.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	exe := buildRigBinary(t)
 	old := stackCIExecutable
 	stackCIExecutable = func() (string, error) { return exe, nil }
 	t.Cleanup(func() { stackCIExecutable = old })
@@ -240,8 +229,7 @@ func TestStackTopicCIFlow(t *testing.T) {
 	// The reviewed seed supplies policy independently of the PR checkout.
 	seedDir := filepath.Join(work, "seed-source")
 	mustGitStack(t, work, "init", seedDir)
-	mustGitStack(t, seedDir, "config", "user.name", "test")
-	mustGitStack(t, seedDir, "config", "user.email", "test@example.com")
+	setGitIdentity(t, seedDir, "test", "test@example.com")
 	policy, _ := json.Marshal(m)
 	os.WriteFile(filepath.Join(seedDir, "rig.stack.jsonc"), policy, 0600)
 	mustGitStack(t, seedDir, "add", ".")

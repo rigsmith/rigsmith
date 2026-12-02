@@ -122,8 +122,7 @@ func stackDepsHistory(t *testing.T, kind string) (string, string, string) {
 	mustGitStack(t, root, "init", "--bare", bare)
 	work := filepath.Join(root, "work")
 	mustGitStack(t, root, "clone", bare, work)
-	mustGitStack(t, work, "config", "user.name", "you")
-	mustGitStack(t, work, "config", "user.email", "you@example.com")
+	setGitIdentity(t, work, "you", "you@example.com")
 	write := func(name, value string) {
 		if err := os.WriteFile(filepath.Join(work, name), []byte(value), 0600); err != nil {
 			t.Fatal(err)
@@ -286,8 +285,7 @@ func TestStackDepsScheduleWithoutPRContext(t *testing.T) {
 	t.Setenv("GITHUB_API_URL", server.URL)
 	root := t.TempDir()
 	mustGitStack(t, root, "init", "-q")
-	mustGitStack(t, root, "config", "user.name", "you")
-	mustGitStack(t, root, "config", "user.email", "you@example.com")
+	setGitIdentity(t, root, "you", "you@example.com")
 	m := &stackManifest{Repos: map[string]*stackRepo{"app": {Upstream: "github.com/acme/app", Fork: "github.com/you/app"}, "lib": {Upstream: "github.com/acme/lib", Fork: "github.com/you/lib"}}, LastSync: map[string]string{"lib": sha}, Proposals: map[string]map[string]stackProposal{"app": {"topic": {Branch: "stack/topic", DependsOn: []string{"lib"}}}, "lib": {"topic": {Branch: "stack/topic"}, "other": {Branch: "stack/other", DependsOn: []string{"app"}}}}}
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -377,8 +375,7 @@ func TestStackDepsStatusLocalFirstAndBounded(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "fake")
 	root := t.TempDir()
 	mustGitStack(t, root, "init", "-q")
-	mustGitStack(t, root, "config", "user.name", "you")
-	mustGitStack(t, root, "config", "user.email", "you@example.com")
+	setGitIdentity(t, root, "you", "you@example.com")
 	sha := strings.Repeat("a", 40)
 	m := &stackManifest{Repos: map[string]*stackRepo{"app": {Upstream: "github.com/acme/app", Fork: "github.com/you/app", UpstreamCommit: sha}, "lib": {Upstream: "github.com/acme/lib", Fork: "github.com/you/lib", UpstreamCommit: sha}}, Proposals: map[string]map[string]stackProposal{"app": {"topic": {Branch: "stack/topic", DependsOn: []string{"lib"}}}, "lib": {"topic": {Branch: "stack/topic"}}}}
 	data, err := json.Marshal(m)
@@ -424,8 +421,7 @@ func TestStackDepsInvalidMemberRejectedBeforePublication(t *testing.T) {
 			t.Setenv("GITHUB_REPOSITORY", "acme/app")
 			root := t.TempDir()
 			mustGitStack(t, root, "init", "-q")
-			mustGitStack(t, root, "config", "user.name", "you")
-			mustGitStack(t, root, "config", "user.email", "you@example.com")
+			setGitIdentity(t, root, "you", "you@example.com")
 			m := &stackManifest{Repos: map[string]*stackRepo{"app": {Upstream: "github.com/acme/app", Fork: "github.com/you/app"}}, Proposals: map[string]map[string]stackProposal{"app": {"topic": {Branch: "stack/topic", DependsOn: []string{dep}}}}}
 			if err := m.validate(); err == nil || !strings.Contains(err.Error(), "dependsOn entry") {
 				t.Fatalf("validation: %v", err)

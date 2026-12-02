@@ -499,8 +499,7 @@ func TestStackSeedAlternateBranchPreservesHome(t *testing.T) {
 	remote := filepath.Join(t.TempDir(), "home.git")
 	mustGitStack(t, root, "clone", "--bare", seed, remote)
 	base := strings.TrimSpace(mustGitStack(t, seed, "rev-parse", "HEAD"))
-	mustGitStack(t, seed, "config", "user.name", "t")
-	mustGitStack(t, seed, "config", "user.email", "t@t")
+	setGitIdentity(t, seed, "t", "t@t")
 	mustGitStack(t, seed, "commit", "--allow-empty", "-m", "alternate history")
 	mustGitStack(t, seed, "push", remote, "HEAD:refs/heads/alternate")
 	url := "https://github.com/acme/seed.git"
