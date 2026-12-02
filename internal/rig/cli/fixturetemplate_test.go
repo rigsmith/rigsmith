@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/cgi"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Process creation is what these tests pay for on Windows: the package ran
@@ -237,6 +240,11 @@ var rigBinary struct {
 	err  error
 }
 
+// rigBuildTimeout bounds the shared build on its own clock rather than any one
+// test's: the result is cached for every later test, so a build cancelled by
+// the deadline of whichever test asked first would fail them all.
+const rigBuildTimeout = 5 * time.Minute
+
 // buildRigBinary builds cmd/rig once per package run, for the tests that hand
 // stack ci a real executable to re-enter.
 func buildRigBinary(t *testing.T) string {
@@ -252,9 +260,14 @@ func buildRigBinary(t *testing.T) string {
 		if runtime.GOOS == "windows" {
 			exe += ".exe"
 		}
-		build := exec.Command("go", "build", "-o", exe, "../../../cmd/rig")
+		ctx, cancel := context.WithTimeout(context.Background(), rigBuildTimeout)
+		defer cancel()
+		build := exec.CommandContext(ctx, "go", "build", "-o", exe, "../../../cmd/rig")
 		build.Dir = packageDir
 		rigBinary.out, rigBinary.err = build.CombinedOutput()
+		if ctx.Err() != nil {
+			rigBinary.err = fmt.Errorf("go build of cmd/rig did not finish within %v: %w", rigBuildTimeout, rigBinary.err)
+		}
 		rigBinary.path = exe
 	})
 	if rigBinary.err != nil {
