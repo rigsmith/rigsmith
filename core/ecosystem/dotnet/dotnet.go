@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -302,6 +303,9 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 	if source == "" {
 		source = DefaultSource
 	}
+	// What the messages show: the source with any password in its URL
+	// masked. The push itself still gets source as given.
+	shown := sourceForDisplay(source)
 
 	// Dry-run packs nothing and pushes nothing, so `--dry-run` needs no
 	// toolchain — uniform with the other adapters. It names the push command it
@@ -317,7 +321,7 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 		return plugin.PublishResponse{
 			Published: false,
 			Message: fmt.Sprintf("dry-run: would %s %s@%s to %s: dotnet %s",
-				verb, req.Package.Name, req.Package.Version, source, strings.Join(pushArgs(nupkg, source), " ")),
+				verb, req.Package.Name, req.Package.Version, shown, strings.Join(pushArgs(nupkg, shown), " ")),
 		}, nil
 	}
 
@@ -362,13 +366,13 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 	if pushedDuplicate(stdout + stderr) {
 		return plugin.PublishResponse{
 			Skipped: true,
-			Message: fmt.Sprintf("already on %s: nothing pushed", source) + authNote,
+			Message: fmt.Sprintf("already on %s: nothing pushed", shown) + authNote,
 		}, nil
 	}
 
 	return plugin.PublishResponse{
 		Published: true,
-		Message:   fmt.Sprintf("pushed %s@%s to %s", req.Package.Name, req.Package.Version, source) + authNote,
+		Message:   fmt.Sprintf("pushed %s@%s to %s", req.Package.Name, req.Package.Version, shown) + authNote,
 	}, nil
 }
 
@@ -377,6 +381,20 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 // "nuget.org") resolves only on a machine whose NuGet.config registers it under
 // that name, and a CI runner often doesn't.
 const DefaultSource = "https://api.nuget.org/v3/index.json"
+
+// sourceForDisplay masks the password a source URL may carry
+// (https://user:token@…), with the feed code's redactURL, for a message. A
+// source name, a folder path or a URL without a password is returned as it is.
+func sourceForDisplay(source string) string {
+	u, err := url.Parse(source)
+	if err != nil || u.User == nil {
+		return source
+	}
+	if _, hasPassword := u.User.Password(); !hasPassword {
+		return source
+	}
+	return redactURL(source)
+}
 
 // pushArgs is the `dotnet nuget push` command line for a package, less the API
 // key, which Publish appends when it has one.

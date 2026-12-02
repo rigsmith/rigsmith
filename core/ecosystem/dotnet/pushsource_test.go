@@ -83,6 +83,28 @@ func TestPublishDryRunNamesThePushCommandAndSource(t *testing.T) {
 	}
 }
 
+// A source URL can carry credentials (https://user:token@…). The messages,
+// dry run and real push alike, mask the password; the push itself is given
+// the source as configured, password included.
+func TestPublishMasksSourceCredentialsInMessages(t *testing.T) {
+	const source = "https://alice:s3cret-token@feed.example/v3/index.json"
+	resp, _ := pushTo(t, source, true)
+	if strings.Contains(resp.Message, "s3cret-token") {
+		t.Errorf("dry-run message leaks the password: %q", resp.Message)
+	}
+	if !strings.Contains(resp.Message, "--source https://alice:xxxxx@feed.example/v3/index.json") {
+		t.Errorf("dry-run message = %q, want the push command with the source masked", resp.Message)
+	}
+
+	resp, args := pushTo(t, source, false)
+	if strings.Contains(resp.Message, "s3cret-token") {
+		t.Errorf("push message leaks the password: %q", resp.Message)
+	}
+	if got := sourceArg(args); got != source {
+		t.Errorf("push --source = %q, want the configured source unmasked", got)
+	}
+}
+
 // Without a packed .nupkg, a dry run names the one Publish would pack.
 func TestPublishDryRunWithoutAnArtifactNamesThePackedNupkg(t *testing.T) {
 	resp, err := (&Adapter{}).Publish(context.Background(), plugin.PublishRequest{
