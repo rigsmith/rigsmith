@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -31,51 +32,80 @@ type discovered struct {
 	dotGit string // top/.git's contents when it is a file (a linked worktree), "" when it is a directory
 	gitDir string // the worktree's own git directory, absolute
 	// deps are the files whose contents also decide git's answer, as they
-	// read when it was given (absent: no entry): the config files that can set
-	// core.worktree, and a linked worktree's commondir and gitdir.
+	// read just before git was asked (absent: no entry): the config files
+	// that can set core.worktree, and a linked worktree's commondir and
+	// gitdir. Compared whole, so any write to them, rig's own config writes
+	// included, sends discovery back to git once.
 	deps map[string][]byte
 }
 
-// depFiles lists the files besides .git that d's answer rests on.
-func (d *discovered) depFiles() []string {
-	files := []string{filepath.Join(d.common, "config"), filepath.Join(d.gitDir, "config.worktree")}
-	if d.dotGit != "" {
-		files = append(files, filepath.Join(d.gitDir, "commondir"), filepath.Join(d.gitDir, "gitdir"))
+// depFilesFor lists the files besides .git that an answer with this git
+// directory and common directory rests on.
+func depFilesFor(gitDir, common string, linked bool) []string {
+	files := []string{filepath.Join(common, "config"), filepath.Join(gitDir, "config.worktree")}
+	if linked {
+		files = append(files, filepath.Join(gitDir, "commondir"), filepath.Join(gitDir, "gitdir"))
 	}
 	return files
 }
 
-// readDep reads one dependency file as it is now. Of a config file it keeps
-// only the lines that can move the work tree or the repository (section
-// headers, and lines naming worktree, bare or include), so rig's own writes
-// to other keys, which are many, do not send discovery back to git.
-func readDep(file string) ([]byte, bool) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return nil, false
-	}
-	if base := filepath.Base(file); base != "config" && base != "config.worktree" {
-		return b, true
-	}
-	var kept []byte
-	for _, line := range strings.Split(string(b), "\n") {
-		l := strings.ToLower(strings.TrimSpace(line))
-		if strings.HasPrefix(l, "[") || strings.Contains(l, "worktree") || strings.Contains(l, "bare") || strings.Contains(l, "include") {
-			kept = append(append(kept, l...), '\n')
-		}
-	}
-	return kept, true
-}
+func (d *discovered) depFiles() []string { return depFilesFor(d.gitDir, d.common, d.dotGit != "") }
 
-// readDeps reads d's dependency files as they are now.
-func (d *discovered) readDeps() map[string][]byte {
+// readDeps reads files as they are now.
+func readDeps(files []string) map[string][]byte {
 	deps := map[string][]byte{}
-	for _, f := range d.depFiles() {
-		if b, ok := readDep(f); ok {
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil {
 			deps[f] = b
 		}
 	}
 	return deps
+}
+
+// hasInclude reports whether a config file pulls in another ([include] or
+// [includeIf ...]), whose contents this cache does not follow.
+func hasInclude(config []byte) bool {
+	for _, line := range strings.Split(string(config), "\n") {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "[include") {
+			return true
+		}
+	}
+	return false
+}
+
+// snapshot is the dependency files read before git is asked, for the
+// repository git is expected to find: the first .git above dir, as git's own
+// discovery walks.
+type snapshot struct {
+	files []string
+	deps  map[string][]byte
+}
+
+func snapshotFor(dir string) *snapshot {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil
+	}
+	for a := real; ; a = filepath.Dir(a) {
+		if b, err := os.ReadFile(filepath.Join(a, ".git")); err == nil {
+			gitDir := gitDirOf(a, string(b))
+			common := gitDir
+			if c, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
+				if common = filepath.FromSlash(strings.TrimSpace(string(c))); !filepath.IsAbs(common) {
+					common = filepath.Join(gitDir, common)
+				}
+			}
+			files := depFilesFor(gitDir, filepath.Clean(common), true)
+			return &snapshot{files: files, deps: readDeps(files)}
+		} else if info, err := os.Stat(filepath.Join(a, ".git")); err == nil && info.IsDir() {
+			gitDir := filepath.Join(a, ".git")
+			files := depFilesFor(gitDir, gitDir, false)
+			return &snapshot{files: files, deps: readDeps(files)}
+		}
+		if filepath.Dir(a) == a {
+			return nil
+		}
+	}
 }
 
 // gitDirOf is the git directory a worktree's .git names: top/.git itself, or
@@ -136,9 +166,9 @@ func (d *discovered) valid() bool {
 		return false
 	}
 	for _, f := range d.depFiles() {
-		b, has := readDep(f)
+		b, err := os.ReadFile(f)
 		was, had := d.deps[f]
-		if has != had || !bytes.Equal(b, was) {
+		if (err == nil) != had || !bytes.Equal(b, was) {
 			return false
 		}
 	}
@@ -205,6 +235,9 @@ func toplevel(ctx context.Context, dir string) (string, error) {
 	if d := cachedDiscovery(dir); d != nil {
 		return d.top, nil
 	}
+	// Read what the answer will rest on before asking, so a write while git
+	// runs leaves the snapshot older than the files and the answer unkept.
+	pre := snapshotFor(dir)
 	shown := []string{"rev-parse", "--show-toplevel"}
 	out, err := runGitShown(ctx, dir, "", nil, shown, "rev-parse", "--show-toplevel", "--git-common-dir")
 	if err != nil {
@@ -212,22 +245,25 @@ func toplevel(ctx context.Context, dir string) (string, error) {
 	}
 	top, common, _ := strings.Cut(strings.TrimRight(out, "\r\n"), "\n")
 	top, common = strings.TrimSpace(top), strings.TrimSpace(common)
-	remember(dir, top, common)
+	remember(dir, top, common, pre)
 	return top, nil
 }
 
-// remember keeps git's answer for dir when it can be checked later.
-func remember(dir, top, common string) {
-	abs, key, ok := discoveryKey(dir)
-	if !ok || top == "" || common == "" {
+// remember keeps git's answer for dir, with the snapshot taken before git was
+// asked, when it can be checked later.
+func remember(dir, top, common string, pre *snapshot) {
+	_, key, ok := discoveryKey(dir)
+	if !ok || top == "" || common == "" || pre == nil {
 		return
-	}
-	if !filepath.IsAbs(common) {
-		common = filepath.Join(abs, filepath.FromSlash(common))
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return
+	}
+	// A relative --git-common-dir is relative to dir; joined to dir resolved,
+	// so it is spelled as the snapshot's walk spells it.
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(real, filepath.FromSlash(common))
 	}
 	d := &discovered{top: top, topDir: filepath.Clean(filepath.FromSlash(top)), common: filepath.Clean(filepath.FromSlash(common)), real: real}
 	if b, err := os.ReadFile(filepath.Join(d.topDir, ".git")); err == nil {
@@ -237,9 +273,28 @@ func remember(dir, top, common string) {
 		d.dotGit = string(b)
 	}
 	d.gitDir = gitDirOf(d.topDir, d.dotGit)
-	d.deps = d.readDeps()
+	// The snapshot must be of the files this answer rests on; one taken of
+	// another repository's (the walk and git disagreed) can't vouch for it.
+	files := d.depFiles()
+	if !slices.EqualFunc(pre.files, files, samePath) {
+		return
+	}
+	d.deps = map[string][]byte{}
+	for i, f := range files {
+		if b, ok := pre.deps[pre.files[i]]; ok {
+			d.deps[f] = b
+		}
+	}
+	// A config that includes another can change git's answer through a file
+	// this does not watch.
+	for _, b := range d.deps {
+		if hasInclude(b) {
+			return
+		}
+	}
 	// An answer this can't check later (a path spelled differently from
-	// git's, a work tree whose .git is elsewhere) is not kept.
+	// git's, a work tree whose .git is elsewhere, a file written while git
+	// ran) is not kept.
 	if !d.valid() {
 		return
 	}

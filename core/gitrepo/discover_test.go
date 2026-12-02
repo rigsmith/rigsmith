@@ -132,21 +132,147 @@ func TestToplevelSeesCoreWorktreeSet(t *testing.T) {
 	}
 }
 
-// rig writes its own keys to the repository config often; only lines that
-// can move the work tree or the repository send discovery back to git.
-func TestToplevelStaysCachedAcrossOtherConfigWrites(t *testing.T) {
+// appendConfig adds text to the repository's config file.
+func appendConfig(t *testing.T, root, text string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(root, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// replaceConfig rewrites old to new in the repository's config file.
+func replaceConfig(t *testing.T, root, old, new string) {
+	t.Helper()
+	file := filepath.Join(root, ".git", "config")
+	b, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(b), old) {
+		t.Fatalf("config has no %q: %v", old, err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(string(b), old, new, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// mustBeCached checks root's discovery is answered without git, and leaves
+// git available again.
+func mustBeCached(t *testing.T, root string) {
+	t.Helper()
+	path := os.Getenv("PATH")
+	noGit(t)
+	if _, err := (&Repo{Dir: root}).Toplevel(context.Background()); err != nil {
+		t.Fatalf("not cached: %v", err)
+	}
+	t.Setenv("PATH", path)
+}
+
+// The config is compared whole: a core.worktree value continued onto the
+// next line, changed only there, is still a change.
+func TestToplevelSeesAContinuedWorktreeValueChanged(t *testing.T) {
 	ctx := context.Background()
 	root := realDir(t)
 	mustGit(t, root, "init", "-q")
-	mustGit(t, root, "config", "rig.test", "one")
+	appendConfig(t, root, "[core]\n\tworktree = \\\n"+root+"\n")
 	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
 		t.Fatal(err)
 	}
-	mustGit(t, root, "config", "rig.test", "two")
-	noGit(t)
-	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
-		t.Fatalf("a write to another key dropped the cached discovery: %v", err)
+	mustBeCached(t, root)
+	other := realDir(t)
+	replaceConfig(t, root, "\\\n"+root+"\n", "\\\n"+other+"\n")
+	got, err := (&Repo{Dir: root}).Toplevel(ctx)
+	if want := mustGit(t, root, "rev-parse", "--show-toplevel"); err != nil || got != want || want != other {
+		t.Fatalf("after the continued value changed, Toplevel = %q, %v; want git's %q (%q)", got, err, want, other)
 	}
+}
+
+// A path that changes only in case may be another directory; the cache does
+// not decide that, git does.
+func TestToplevelSeesACaseOnlyWorktreeChange(t *testing.T) {
+	ctx := context.Background()
+	root := realDir(t)
+	mustGit(t, root, "init", "-q")
+	appendConfig(t, root, "[core]\n\tworktree = "+root+"\n")
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustBeCached(t, root)
+	// Flip the case of the path's first letter (t.TempDir's own name, 001,
+	// has none).
+	i := strings.IndexFunc(root, func(r rune) bool { return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' })
+	flipped := root[:i] + strings.Map(func(r rune) rune { return r ^ 0x20 }, root[i:i+1]) + root[i+1:]
+	replaceConfig(t, root, "worktree = "+root, "worktree = "+flipped)
+	noGit(t)
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err == nil {
+		t.Fatal("answered from the cache after core.worktree changed case")
+	}
+}
+
+// A config that includes another file is never cached: what the included
+// file says, and which file it is, are outside what the cache watches.
+func TestToplevelIsNotCachedWithAnInclude(t *testing.T) {
+	ctx := context.Background()
+	for name, section := range map[string]string{
+		"include":   "[include]\n\tpath = extra.cfg\n",
+		"includeIf": "[includeIf \"gitdir:/\"]\n\tpath = extra.cfg\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := realDir(t)
+			mustGit(t, root, "init", "-q")
+			appendConfig(t, root, section)
+			if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+				t.Fatal(err)
+			}
+			path := os.Getenv("PATH")
+			noGit(t)
+			if _, err := (&Repo{Dir: root}).Toplevel(ctx); err == nil {
+				t.Fatalf("a config with [%s] was cached", name)
+			}
+			t.Setenv("PATH", path)
+			// Changing the path it names is then asked about too.
+			replaceConfig(t, root, "extra.cfg", "other.cfg")
+			got, err := (&Repo{Dir: root}).Toplevel(ctx)
+			if want := mustGit(t, root, "rev-parse", "--show-toplevel"); err != nil || got != want {
+				t.Fatalf("after the include path changed, Toplevel = %q, %v; want %q", got, err, want)
+			}
+		})
+	}
+}
+
+// The snapshot is taken before git is asked: a write that lands while git
+// runs leaves it older than the file, and the answer is not kept.
+func TestRememberRejectsASnapshotOlderThanTheConfig(t *testing.T) {
+	root := realDir(t)
+	mustGit(t, root, "init", "-q")
+	top := mustGit(t, root, "rev-parse", "--show-toplevel")
+	common := mustGit(t, root, "rev-parse", "--git-common-dir")
+
+	remember(root, top, common, snapshotFor(root))
+	if cachedDiscovery(root) == nil {
+		t.Fatal("an answer with an unchanged snapshot was not kept")
+	}
+	forget(t, root)
+
+	pre := snapshotFor(root)
+	appendConfig(t, root, "[core]\n\tworktree = "+realDir(t)+"\n") // the concurrent write
+	remember(root, top, common, pre)
+	if cachedDiscovery(root) != nil {
+		t.Fatal("kept an answer whose snapshot predates a config write")
+	}
+}
+
+// forget drops root's cached discovery.
+func forget(t *testing.T, root string) {
+	t.Helper()
+	_, key, _ := discoveryKey(root)
+	discovery.Lock()
+	delete(discovery.m, key)
+	discovery.Unlock()
 }
 
 // A repository whose kept answer went stale is discovered again on the next

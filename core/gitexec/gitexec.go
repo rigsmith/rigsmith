@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -220,8 +221,7 @@ func current() launch {
 	if runtime.GOOS != "windows" {
 		return launch{path: "git"}
 	}
-	wd, _ := os.Getwd()
-	key := strings.Join([]string{os.Getenv("PATH"), os.Getenv("MSYSTEM"), os.Getenv("PATHEXT"), os.Getenv("NoDefaultCurrentDirectoryInExePath"), wd}, "\x00")
+	key := lookKey()
 	resolved.Lock()
 	defer resolved.Unlock()
 	if !resolved.set || resolved.key != key {
@@ -229,6 +229,16 @@ func current() launch {
 		resolved.key, resolved.set = key, true
 	}
 	return resolved.last
+}
+
+// lookKey names everything exec.LookPath's answer for git depends on: PATH,
+// PATHEXT and the working directory, MSYSTEM for the folder chosen, and
+// whether NoDefaultCurrentDirectoryInExePath is set at all, which LookPath
+// checks whatever its value.
+func lookKey() string {
+	wd, _ := os.Getwd()
+	_, noCurrentDir := os.LookupEnv("NoDefaultCurrentDirectoryInExePath")
+	return strings.Join([]string{os.Getenv("PATH"), os.Getenv("MSYSTEM"), os.Getenv("PATHEXT"), strconv.FormatBool(noCurrentDir), wd}, "\x00")
 }
 
 func isFile(p string) bool { info, err := os.Stat(p); return err == nil && !info.IsDir() }

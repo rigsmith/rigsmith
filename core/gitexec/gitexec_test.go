@@ -223,6 +223,17 @@ func TestEnvironHomeFollowsTheLauncher(t *testing.T) {
 	}
 }
 
+// exec.LookPath checks whether NoDefaultCurrentDirectoryInExePath exists,
+// whatever its value, so set-but-empty and unset must not share an answer.
+func TestLookKeyTellsAnEmptyVariableFromAnUnsetOne(t *testing.T) {
+	t.Setenv("NoDefaultCurrentDirectoryInExePath", "")
+	empty := lookKey()
+	os.Unsetenv("NoDefaultCurrentDirectoryInExePath")
+	if unset := lookKey(); unset == empty {
+		t.Fatal("NoDefaultCurrentDirectoryInExePath set empty and unset give the same key")
+	}
+}
+
 func TestResolveIsPlainGitOffWindows(t *testing.T) {
 	env := map[string]string{"PATH": filepath.Join(prefix, "cmd")}
 	if l := resolveIn(env, false); l.path != "git" || l.lead != nil {
