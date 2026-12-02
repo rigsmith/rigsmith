@@ -224,11 +224,19 @@ func current() launch {
 	key := lookKey()
 	resolved.Lock()
 	defer resolved.Unlock()
-	if !resolved.set || resolved.key != key {
+	if !resolved.set || resolved.key != key || !stillThere(resolved.last, isFile) {
 		resolved.last = resolve(func() (string, error) { return exec.LookPath("git") }, os.Getenv, isFile, isDir, true)
 		resolved.key, resolved.set = key, true
 	}
 	return resolved.last
+}
+
+// stillThere reports whether a remembered launch can still be started: plain
+// `git` is looked up by exec each time, but the real git.exe named in the
+// launcher's place may have gone (Git upgraded in place while PATH stayed the
+// same), and then it is looked up again.
+func stillThere(l launch, isFile func(string) bool) bool {
+	return l.lead == nil || isFile(l.path)
 }
 
 // lookKey names everything exec.LookPath's answer for git depends on: PATH,

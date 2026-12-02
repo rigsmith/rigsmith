@@ -234,6 +234,24 @@ func TestLookKeyTellsAnEmptyVariableFromAnUnsetOne(t *testing.T) {
 	}
 }
 
+// A real git.exe remembered in the launcher's place is used only while it is
+// there; plain git is always looked up by exec, so it is always reusable.
+func TestStillThereOnlyWhileTheRealGitExists(t *testing.T) {
+	env := map[string]string{"PATH": filepath.Join(prefix, "cmd")}
+	skipped := resolveIn(env, true)
+	isFile, _ := fakeFS()
+	if !stillThere(skipped, isFile) {
+		t.Fatal("the real git.exe is there, but the launch is not reused")
+	}
+	gone := func(p string) bool { return p != skipped.path && isFile(p) }
+	if stillThere(skipped, gone) {
+		t.Fatal("reused a launch whose git.exe has gone")
+	}
+	if !stillThere(launch{path: "git"}, func(string) bool { return false }) {
+		t.Fatal("plain git is not reused")
+	}
+}
+
 func TestResolveIsPlainGitOffWindows(t *testing.T) {
 	env := map[string]string{"PATH": filepath.Join(prefix, "cmd")}
 	if l := resolveIn(env, false); l.path != "git" || l.lead != nil {
