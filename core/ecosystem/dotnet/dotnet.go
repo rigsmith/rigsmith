@@ -359,9 +359,10 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 	}
 	stdout, stderr, err := pushRunner(ctx, "", "dotnet", args...)
 	if err != nil {
-		// dotnet nuget push takes the key on argv, so redact it from the error
-		// (which echoes the command) before surfacing.
-		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %s", redact(err.Error(), key))
+		// dotnet nuget push takes the key, and the source with any credentials
+		// in its URL, on argv, so redact both from the error (which echoes the
+		// command) before surfacing.
+		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %s", redactSource(redact(err.Error(), key), source, shown))
 	}
 	if pushedDuplicate(stdout + stderr) {
 		return plugin.PublishResponse{
@@ -394,6 +395,23 @@ func sourceForDisplay(source string) string {
 		return source
 	}
 	return redactURL(source)
+}
+
+// redactSource replaces source with shown (its sourceForDisplay form) in text,
+// then masks the URL's password wherever else it appears, in case the tool
+// printed the source in a form of its own. A source with no password is
+// left as it is.
+func redactSource(text, source, shown string) string {
+	if shown == source {
+		return text
+	}
+	text = strings.ReplaceAll(text, source, shown)
+	if u, err := url.Parse(source); err == nil && u.User != nil {
+		if password, ok := u.User.Password(); ok {
+			text = redact(text, password)
+		}
+	}
+	return text
 }
 
 // pushArgs is the `dotnet nuget push` command line for a package, less the API

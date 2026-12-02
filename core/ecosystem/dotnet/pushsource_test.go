@@ -2,6 +2,7 @@ package dotnet
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -99,6 +100,39 @@ func TestPublishMasksSourceCredentialsInMessages(t *testing.T) {
 	resp, args := pushTo(t, source, false)
 	if strings.Contains(resp.Message, "s3cret-token") {
 		t.Errorf("push message leaks the password: %q", resp.Message)
+	}
+	if got := sourceArg(args); got != source {
+		t.Errorf("push --source = %q, want the configured source unmasked", got)
+	}
+}
+
+// A failed push's error echoes the command, --source included. The source's
+// password is masked there, as the API key already was; the push still got
+// the source as configured.
+func TestPublishMasksSourceCredentialsInAFailedPush(t *testing.T) {
+	const source = "https://alice:s3cret-token@feed.example/v3/index.json"
+	t.Setenv("NUGET_API_KEY", "key-abc123")
+	wasPush := pushRunner
+	t.Cleanup(func() { pushRunner = wasPush })
+	var args []string
+	pushRunner = func(_ context.Context, _ string, name string, a ...string) (string, string, error) {
+		args = a
+		return "", "", errors.New(name + " " + strings.Join(a, " ") + ": exit status 1: Response status code does not indicate success: 401 (Unauthorized).")
+	}
+	_, err := (&Adapter{}).Publish(context.Background(), plugin.PublishRequest{
+		RepoRoot:      "/repo",
+		Package:       plugin.Package{Name: "Acme.Lib", Version: "1.2.0", ManifestPath: "src/Acme.Lib/Acme.Lib.csproj"},
+		ArtifactPath:  "/pack/packages/Acme.Lib.1.2.0.nupkg",
+		PackageSource: source,
+	})
+	if err == nil {
+		t.Fatal("failed push returned no error")
+	}
+	if strings.Contains(err.Error(), "s3cret-token") || strings.Contains(err.Error(), "key-abc123") {
+		t.Errorf("failed-push error leaks a credential: %v", err)
+	}
+	if !strings.Contains(err.Error(), "--source https://alice:xxxxx@feed.example/v3/index.json") {
+		t.Errorf("failed-push error = %v, want the command with the source masked", err)
 	}
 	if got := sourceArg(args); got != source {
 		t.Errorf("push --source = %q, want the configured source unmasked", got)
