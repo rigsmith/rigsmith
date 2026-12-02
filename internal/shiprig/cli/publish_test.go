@@ -106,6 +106,32 @@ func TestPublishNoEnvSuppressesDotenvKey(t *testing.T) {
 	}
 }
 
+// An OIDC publish needs the account its exchange is keyed to. With `dotnet.user`
+// naming an environment variable that is unset, the run stops with an error
+// naming it, before anything is pushed, rather than exchanging for a key with
+// no user (or with the reference itself as the user).
+func TestPublishOIDCStopsOnUnsetEnvUser(t *testing.T) {
+	logPath := publishEnvRepo(t)
+	if err := os.WriteFile(filepath.Join(".changeset", "config.json"),
+		[]byte(`{ "dotnet": { "user": "env:SHIPRIG_TEST_UNSET_NUGET_USER" } }`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "http://127.0.0.1:1/token")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "fake")
+
+	cmd := newPublishCmd()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--yes", "--no-git-tag"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "dotnet.user") || !strings.Contains(err.Error(), "SHIPRIG_TEST_UNSET_NUGET_USER is unset or empty") {
+		t.Fatalf("publish: err = %v, want one naming dotnet.user and the unset variable", err)
+	}
+	if log, _ := os.ReadFile(logPath); strings.Contains(string(log), "nuget push") {
+		t.Errorf("pushed despite the unresolved user: %q", log)
+	}
+}
+
 // TestPublishReportsEachTagOnce pins that the tagging phase iterates distinct
 // tags, not packages. A `tagTemplate` like "v${version}" renders one tag for
 // every package in the repo, and reporting it per package printed a repo's

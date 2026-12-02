@@ -60,6 +60,10 @@ var (
 	// GlobalPackageReference in a Directory.Packages.props under Central
 	// Package Management — or any of the MinVer* properties that tune it
 	// (MinVerTagPrefix, MinVerMinimumMajorMinor, …) in a props file.
+	// Microsoft.NET.Test.Sdk marks a project as a test project (IsTestProject),
+	// and NuGet's pack targets default a test project's IsPackable to false. Read from the csproj only,
+	// where `dotnet new` and every test template put it.
+	testSdkRe        = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"Microsoft\.NET\.Test\.Sdk"`)
 	minVerRe         = regexp.MustCompile(`<(?:Global)?PackageReference[^>]*\bInclude\s*=\s*"MinVer"|<MinVer[A-Za-z]*[\s>]`)
 	projectRefRe     = regexp.MustCompile(`<ProjectReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
 	packageRefRe     = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
@@ -220,6 +224,11 @@ func (a *Adapter) Discover(ctx context.Context, req plugin.DiscoverRequest) (plu
 				return nil
 			}
 			resolved = resolvedVersion{}
+		} else if !req.IncludeUnversioned && neverPacks(path, text) {
+			// A version in the tree is not a package: a test project or sample
+			// under a shared Directory.Build.props inherits the release's number
+			// like everything else, and says IsPackable false to stay out of it.
+			return nil
 		}
 
 		name := packageID(text)
@@ -610,35 +619,11 @@ func fromText(text, filePath string, shared bool) (resolvedVersion, bool) {
 // stays here, on copies: findInPropertyGroup's offsets are what SetVersion
 // splices the new number in at, and stripping would shift them.
 func packable(csprojPath, csprojText string) bool {
-	props := ancestorPropsFiles(csprojPath) // nearest first
-	var texts []string
-	for i := len(props) - 1; i >= 0; i-- {
-		if content, err := os.ReadFile(props[i]); err == nil {
-			texts = append(texts, stripXMLComments(string(content)))
-		}
+	texts := projectTexts(csprojPath, csprojText)
+	if value, declared := isPackableValue(csprojPath, texts); declared {
+		return value
 	}
-	texts = append(texts, stripXMLComments(csprojText))
-
-	var last *bool
-	conditionalTrue := false
-	for _, text := range texts {
-		for _, a := range isPackableAssignments(text) {
-			applies, undecided := a.decide(csprojPath)
-			if undecided {
-				conditionalTrue = conditionalTrue || a.value
-				continue
-			}
-			if !applies {
-				continue
-			}
-			v := a.value
-			last = &v
-		}
-	}
-	if conditionalTrue || (last != nil && *last) {
-		return true
-	}
-	if last != nil {
+	if testSdkRe.MatchString(texts[len(texts)-1]) {
 		return false
 	}
 	for _, text := range texts {
@@ -672,6 +657,64 @@ func packable(csprojPath, csprojText string) bool {
 		}
 	}
 	return false
+}
+
+// neverPacks reports whether a project says it produces no package: its
+// IsPackable, read as packable reads it, comes out false, or it is a test
+// project left at the SDK's default. It is the opposite of packable only where
+// the project says something — a versioned project that is silent about
+// packing is still a package, as it always was.
+func neverPacks(csprojPath, csprojText string) bool {
+	texts := projectTexts(csprojPath, csprojText)
+	if value, declared := isPackableValue(csprojPath, texts); declared {
+		return !value
+	}
+	return testSdkRe.MatchString(texts[len(texts)-1])
+}
+
+// projectTexts is the text of each file a project's properties come from, in
+// import order — outermost Directory.Build.props first, the csproj last — with
+// comments stripped.
+func projectTexts(csprojPath, csprojText string) []string {
+	props := ancestorPropsFiles(csprojPath) // nearest first
+	var texts []string
+	for i := len(props) - 1; i >= 0; i-- {
+		if content, err := os.ReadFile(props[i]); err == nil {
+			texts = append(texts, stripXMLComments(string(content)))
+		}
+	}
+	return append(texts, stripXMLComments(csprojText))
+}
+
+// isPackableValue is what the IsPackable assignments in texts make of the
+// project, by the rule packable documents: true when the last unconditional
+// assignment is true or any undecidable one is, false when the last
+// unconditional one is false and nothing tolerates it back. declared is false
+// when no assignment applies at all.
+func isPackableValue(csprojPath string, texts []string) (value, declared bool) {
+	var last *bool
+	conditionalTrue := false
+	for _, text := range texts {
+		for _, a := range isPackableAssignments(text) {
+			applies, undecided := a.decide(csprojPath)
+			if undecided {
+				conditionalTrue = conditionalTrue || a.value
+				continue
+			}
+			if !applies {
+				continue
+			}
+			v := a.value
+			last = &v
+		}
+	}
+	if conditionalTrue || (last != nil && *last) {
+		return true, true
+	}
+	if last != nil {
+		return false, true
+	}
+	return false, false
 }
 
 // importsPackagesPropsAbove reports whether a Directory.Packages.props imports

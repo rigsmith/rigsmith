@@ -232,12 +232,16 @@ func buildPublishPlan(ctx context.Context, ws *commands.Workspace, distTag strin
 			// Why the configured credential couldn't be resolved, for the
 			// adapter to name and for the error below when it doesn't.
 			authErr := redactor.Redact(credReasons[ecoID])
+			// The account name is sent only when a feed asks for credentials,
+			// and a plan job may run without the secret it comes from: one that
+			// can't be resolved leaves the adapter's placeholder in its place.
+			user, _ := ws.Config.EcoUser(ecoID)
 			resp, err := eco.Published(ctx, plugin.PublishedRequest{
 				RepoRoot:        ws.Root,
 				Package:         p,
 				PackageSource:   packageSourceFor(ws.Config, ecoID),
 				Auth:            readCreds[ecoID],
-				User:            ws.Config.EcoConfig(ecoID).User,
+				User:            user,
 				AuthUnavailable: credErrs[ecoID] != nil,
 				AuthError:       authErr,
 			})

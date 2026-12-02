@@ -72,7 +72,7 @@ The whole workflow is wired:
   credentials written into the source URL (`https://user:token@…`), else the
   resolved `dotnet.auth`, else `NUGET_API_KEY` (never in place of a
   `dotnet.auth` that can't be resolved); the account is the URL's user, else
-  `dotnet.user`, else a placeholder. They're sent only after it asks, and only
+  `dotnet.user` (a name, or `env:NAME`), else a placeholder. They're sent only after it asks, and only
   to the source's own host and port over https (plain http only to a loopback
   host, `localhost`, `127.0.0.0/8` or `::1`, for a local test feed).
   `--output <file>` writes @changesets v3's plan JSON, chunked in dependency

@@ -245,7 +245,10 @@ var releasedAt = func(ctx context.Context, ws *Workspace, pkgs []plugin.Package,
 // ambient one.
 func publishedRequest(ctx context.Context, ws *Workspace, ecoID string, p plugin.Package) plugin.PublishedRequest {
 	ec := ws.Config.EcoConfig(ecoID)
-	req := plugin.PublishedRequest{RepoRoot: ws.Root, Package: p, PackageSource: ec.PackageSource, User: ec.User}
+	// As in publish-plan, a `user` whose env:NAME is unset sends the adapter's
+	// placeholder rather than the reference itself.
+	user, _ := ws.Config.EcoUser(ecoID)
+	req := plugin.PublishedRequest{RepoRoot: ws.Root, Package: p, PackageSource: ec.PackageSource, User: user}
 	if ref := strings.TrimSpace(ec.Auth); ref != "" {
 		cred, err := auth.Resolve(ctx, auth.Request{Ref: ref})
 		switch {

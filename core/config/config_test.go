@@ -552,6 +552,38 @@ func TestEcoProvenance(t *testing.T) {
 	}
 }
 
+// `user` takes the env:NAME form `auth` does, so a workflow can pass the NuGet
+// account from a secret. A variable that is unset or empty is an error naming
+// the key and the variable, never an empty user; a plain value is itself.
+func TestEcoUser(t *testing.T) {
+	t.Setenv("SHIPRIG_TEST_NUGET_USER", "  acme-bot  ")
+	t.Setenv("SHIPRIG_TEST_EMPTY_USER", "")
+	for _, tc := range []struct {
+		json, want, wantErr string
+	}{
+		{json: `{}`, want: ""},
+		{json: `{"dotnet": {"user": "acme"}}`, want: "acme"},
+		{json: `{"dotnet": {"user": "env:SHIPRIG_TEST_NUGET_USER"}}`, want: "acme-bot"},
+		{json: `{"dotnet": {"user": "env:SHIPRIG_TEST_UNSET_USER"}}`, wantErr: `dotnet.user "env:SHIPRIG_TEST_UNSET_USER": environment variable SHIPRIG_TEST_UNSET_USER is unset or empty`},
+		{json: `{"dotnet": {"user": "env:SHIPRIG_TEST_EMPTY_USER"}}`, wantErr: "SHIPRIG_TEST_EMPTY_USER is unset or empty"},
+	} {
+		cfg, err := Parse([]byte(tc.json))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.json, err)
+		}
+		got, err := cfg.EcoUser("dotnet")
+		if tc.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("%s: got %q, %v; want an error containing %q", tc.json, got, err, tc.wantErr)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %q, %v; want %q", tc.json, got, err, tc.want)
+		}
+	}
+}
+
 // forgeRelease is checked before anything ships: an unknown mode, a placeholder
 // other than ${version}, or a tag git would refuse are all errors, naming the
 // field; per-package mode ignores the templates.

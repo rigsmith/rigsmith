@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/rigsmith/rigsmith/core/auth"
 	"github.com/rigsmith/rigsmith/core/cfgfind"
 	"github.com/rigsmith/rigsmith/core/changeset"
 	"github.com/rigsmith/rigsmith/core/jsonc"
@@ -881,7 +882,8 @@ type EcosystemConfig struct {
 	// registries — NuGet keys its trusted-publishing token to the policy
 	// creator's username — and, for dotnet, the account name sent with the
 	// credential when a private feed asks for one on a read. Unused by
-	// npm/crates.
+	// npm/crates. "env:NAME" reads it from the environment, as `auth` does; read
+	// it through EcoUser, which resolves that.
 	User string `json:"user,omitempty"`
 	// PublishDirs are repo-relative globs naming package directories that do not
 	// exist until a build has produced them — binary wrappers generated from
@@ -956,6 +958,18 @@ func (c *Config) EcoConfig(id string) EcosystemConfig {
 	var ec EcosystemConfig
 	_, _ = c.Ecosystem(id, &ec)
 	return ec
+}
+
+// EcoUser returns the ecosystem block's `user`, with an "env:NAME" value read
+// from the environment — a workflow passes the account name from a secret that
+// way. An unset or empty variable is an error naming the key, never an empty
+// user sent in its place.
+func (c *Config) EcoUser(id string) (string, error) {
+	user, err := auth.ResolveEnvValue(strings.TrimSpace(c.EcoConfig(id).User))
+	if err != nil {
+		return "", fmt.Errorf("%s.user %w", id, err)
+	}
+	return user, nil
 }
 
 // EcoProvenance returns the ecosystem block's `provenance` setting, checked:

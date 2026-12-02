@@ -298,6 +298,14 @@ func newPublishCmd() *cobra.Command {
 						fmt.Fprintln(out, commands.DimStyle.Render("auth for "+ecoID+": "+src))
 					}
 				}
+				// The account an OIDC exchange is keyed to; `user` may name
+				// the environment variable holding it. Only OIDC needs it, so
+				// only OIDC fails without it.
+				user, userErr := ws.Config.EcoUser(ecoID)
+				if userErr != nil && oidc {
+					results[i].err = fmt.Errorf("auth for %s: %w", p.Name, userErr)
+					return
+				}
 				// The workspace `access` describes the packages in the tree. A
 				// generated wrapper carries its own: these are scoped npm
 				// packages that must go out public, from a repo whose config
@@ -330,7 +338,7 @@ func newPublishCmd() *cobra.Command {
 					DryRun:        dryRun,
 					Auth:          cred,
 					OIDC:          oidc,
-					OIDCUser:      ws.Config.EcoConfig(ecoID).User,
+					OIDCUser:      user,
 					ArtifactPath:  pr.file,
 					Tag:           pr.tag,
 					Provenance:    provenance,

@@ -443,6 +443,10 @@ simply never read, so a `"npm"` block configures nothing at all.
 - **`oidc`** is `"auto"` (use OIDC trusted publishing when a CI OIDC context is
   present) or `"off"` (force a token). Supported for npm, crates.io, and
   NuGet.org.
+- **`user`** (dotnet) is the nuget.org account NuGet's OIDC exchange is keyed
+  to, and the account name sent to a private feed that asks for credentials.
+  Like `auth`, it takes `env:NAME`, so a workflow can pass it from a secret; a
+  publish over OIDC fails, naming the variable, when it is unset or empty.
 - **`provenance`** (node) is `"auto"` (default: attest whenever the run is in
   GitHub Actions with an id-token, `id-token: write`), `"always"` (attest or
   fail) or `"off"`. Whenever it doesn't attest, shiprig passes

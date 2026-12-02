@@ -151,8 +151,7 @@ func resolveRef(ctx context.Context, ref string) (string, Method, error) {
 		return out, MethodRef, err
 
 	case strings.HasPrefix(ref, "env:"):
-		name := strings.TrimPrefix(ref, "env:")
-		return strings.TrimSpace(os.Getenv(name)), MethodEnv, nil
+		return envRef(ref), MethodEnv, nil
 
 	case strings.HasPrefix(ref, "cmd:"):
 		// Arbitrary command whose stdout is the token. Run through the shell so
@@ -163,6 +162,25 @@ func resolveRef(ctx context.Context, ref string) (string, Method, error) {
 	default:
 		return "", MethodNone, fmt.Errorf("unrecognized auth ref %q: want op://…, env:NAME, cmd:…, or doppler:NAME", ref)
 	}
+}
+
+// envRef reads an "env:NAME" reference: NAME's value, trimmed.
+func envRef(ref string) string {
+	return strings.TrimSpace(os.Getenv(strings.TrimPrefix(ref, "env:")))
+}
+
+// ResolveEnvValue reads a setting that is not a secret but may come from one —
+// an account name a workflow keeps in a CI secret, say. "env:NAME" is read from
+// the environment as an auth ref's is, and is an error when NAME is unset or
+// empty; anything else is the value itself.
+func ResolveEnvValue(value string) (string, error) {
+	if !strings.HasPrefix(value, "env:") {
+		return value, nil
+	}
+	if v := envRef(value); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("%q: environment variable %s is unset or empty", value, strings.TrimPrefix(value, "env:"))
 }
 
 // runToken runs a capture command and returns its trimmed stdout. stderr is
