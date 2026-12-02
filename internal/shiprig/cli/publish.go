@@ -12,6 +12,7 @@ import (
 
 	"github.com/rigsmith/rigsmith/core/auth"
 	"github.com/rigsmith/rigsmith/core/config"
+	"github.com/rigsmith/rigsmith/core/ecosystem/dotnet"
 	"github.com/rigsmith/rigsmith/core/gitutil"
 	"github.com/rigsmith/rigsmith/core/planner"
 	"github.com/rigsmith/rigsmith/core/plugin"
@@ -684,7 +685,7 @@ func packageSourceFor(cfg *config.Config, eco string) string {
 func ecosystemSource(eco string) string {
 	switch eco {
 	case "dotnet":
-		return "nuget"
+		return dotnet.DefaultSource
 	default:
 		return ""
 	}

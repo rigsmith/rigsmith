@@ -69,7 +69,7 @@ func TestPublishedReadsTheFlatContainer(t *testing.T) {
 }
 
 func TestPackageBaseAddress(t *testing.T) {
-	for _, source := range []string{"", "nuget", "NuGet.org"} {
+	for _, source := range []string{"", "nuget", "NuGet.org", DefaultSource} {
 		if got, err := packageBaseAddress(context.Background(), source, nil); err != nil || got != nugetOrgBase {
 			t.Errorf("packageBaseAddress(%q) = %q, %v", source, got, err)
 		}

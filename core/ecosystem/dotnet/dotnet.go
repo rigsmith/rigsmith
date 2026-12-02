@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -300,15 +301,27 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 
 	source := req.PackageSource
 	if source == "" {
-		source = "nuget"
+		source = DefaultSource
 	}
+	// What the messages show: the source with any password in its URL
+	// masked. The push itself still gets source as given.
+	shown := sourceForDisplay(source)
 
-	// Dry-run reports only (no pack), so `--dry-run` needs no toolchain — uniform
-	// with the other adapters.
+	// Dry-run packs nothing and pushes nothing, so `--dry-run` needs no
+	// toolchain — uniform with the other adapters. It names the push command it
+	// would run, source included: a source that doesn't resolve shows here,
+	// before a real release fails on it.
 	if req.DryRun {
+		nupkg := req.ArtifactPath
+		verb := "push"
+		if nupkg == "" {
+			nupkg = req.Package.Name + "." + req.Package.Version + ".nupkg"
+			verb = "pack+push"
+		}
 		return plugin.PublishResponse{
 			Published: false,
-			Message:   fmt.Sprintf("dry-run: would pack+push %s@%s to %s", req.Package.Name, req.Package.Version, source),
+			Message: fmt.Sprintf("dry-run: would %s %s@%s to %s: dotnet %s",
+				verb, req.Package.Name, req.Package.Version, shown, strings.Join(pushArgs(nupkg, shown), " ")),
 		}, nil
 	}
 
@@ -340,27 +353,75 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %w", err)
 	}
 
-	args := []string{"nuget", "push", nupkg, "--source", source, "--skip-duplicate", "--force-english-output"}
+	args := pushArgs(nupkg, source)
 	if key != "" {
 		args = append(args, "--api-key", key)
 	}
 	stdout, stderr, err := pushRunner(ctx, "", "dotnet", args...)
 	if err != nil {
-		// dotnet nuget push takes the key on argv, so redact it from the error
-		// (which echoes the command) before surfacing.
-		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %s", redact(err.Error(), key))
+		// dotnet nuget push takes the key, and the source with any credentials
+		// in its URL, on argv, so redact both from the error (which echoes the
+		// command) before surfacing. The source goes first: a key that also
+		// occurs in the URL would otherwise break the match on the whole source.
+		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %s", redact(redactSource(err.Error(), source, shown), key))
 	}
 	if pushedDuplicate(stdout + stderr) {
 		return plugin.PublishResponse{
 			Skipped: true,
-			Message: fmt.Sprintf("already on %s: nothing pushed", source) + authNote,
+			Message: fmt.Sprintf("already on %s: nothing pushed", shown) + authNote,
 		}, nil
 	}
 
 	return plugin.PublishResponse{
 		Published: true,
-		Message:   fmt.Sprintf("pushed %s@%s to %s", req.Package.Name, req.Package.Version, source) + authNote,
+		Message:   fmt.Sprintf("pushed %s@%s to %s", req.Package.Name, req.Package.Version, shown) + authNote,
 	}, nil
+}
+
+// DefaultSource is where a package is pushed when no packageSource is
+// configured: nuget.org's v3 service index, by URL. A source name ("nuget",
+// "nuget.org") resolves only on a machine whose NuGet.config registers it under
+// that name, and a CI runner often doesn't.
+const DefaultSource = "https://api.nuget.org/v3/index.json"
+
+// sourceForDisplay masks the password a source URL may carry
+// (https://user:token@…), with the feed code's redactURL, for a message. A
+// source name, a folder path or a URL without a password is returned as it is.
+func sourceForDisplay(source string) string {
+	u, err := url.Parse(source)
+	if err != nil || u.User == nil {
+		return source
+	}
+	if _, hasPassword := u.User.Password(); !hasPassword {
+		return source
+	}
+	return redactURL(source)
+}
+
+// redactSource replaces source with shown (its sourceForDisplay form) in text,
+// then masks the URL's password wherever else it appears, in case the tool
+// printed the source in a form of its own: both as written in the URL
+// (percent-encoded) and decoded. A source with no password is left as it is.
+func redactSource(text, source, shown string) string {
+	if shown == source {
+		return text
+	}
+	text = strings.ReplaceAll(text, source, shown)
+	if u, err := url.Parse(source); err == nil && u.User != nil {
+		if password, ok := u.User.Password(); ok {
+			if _, encoded, found := strings.Cut(u.User.String(), ":"); found {
+				text = redact(text, encoded)
+			}
+			text = redact(text, password)
+		}
+	}
+	return text
+}
+
+// pushArgs is the `dotnet nuget push` command line for a package, less the API
+// key, which Publish appends when it has one.
+func pushArgs(nupkg, source string) []string {
+	return []string{"nuget", "push", nupkg, "--source", source, "--skip-duplicate", "--force-english-output"}
 }
 
 // pushedDuplicate reports whether `dotnet nuget push --skip-duplicate` found the

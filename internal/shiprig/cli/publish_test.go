@@ -184,9 +184,10 @@ func TestPackageSourceFor(t *testing.T) {
 		t.Errorf("go packageSource = %q, want empty", got)
 	}
 
-	// With no config blocks, dotnet falls back to its hardcoded "nuget" default.
+	// With no config blocks, dotnet falls back to nuget.org's v3 index by URL:
+	// a source name like "nuget" isn't registered on a GitHub runner.
 	def := config.Default()
-	if got := packageSourceFor(def, "dotnet"); got != "nuget" {
-		t.Errorf("default dotnet packageSource = %q, want nuget", got)
+	if got := packageSourceFor(def, "dotnet"); got != "https://api.nuget.org/v3/index.json" {
+		t.Errorf("default dotnet packageSource = %q, want nuget.org's v3 index URL", got)
 	}
 }
