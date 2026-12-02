@@ -361,8 +361,9 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 	if err != nil {
 		// dotnet nuget push takes the key, and the source with any credentials
 		// in its URL, on argv, so redact both from the error (which echoes the
-		// command) before surfacing.
-		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %s", redactSource(redact(err.Error(), key), source, shown))
+		// command) before surfacing. The source goes first: a key that also
+		// occurs in the URL would otherwise break the match on the whole source.
+		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %s", redact(redactSource(err.Error(), source, shown), key))
 	}
 	if pushedDuplicate(stdout + stderr) {
 		return plugin.PublishResponse{
@@ -399,8 +400,8 @@ func sourceForDisplay(source string) string {
 
 // redactSource replaces source with shown (its sourceForDisplay form) in text,
 // then masks the URL's password wherever else it appears, in case the tool
-// printed the source in a form of its own. A source with no password is
-// left as it is.
+// printed the source in a form of its own: both as written in the URL
+// (percent-encoded) and decoded. A source with no password is left as it is.
 func redactSource(text, source, shown string) string {
 	if shown == source {
 		return text
@@ -408,6 +409,9 @@ func redactSource(text, source, shown string) string {
 	text = strings.ReplaceAll(text, source, shown)
 	if u, err := url.Parse(source); err == nil && u.User != nil {
 		if password, ok := u.User.Password(); ok {
+			if _, encoded, found := strings.Cut(u.User.String(), ":"); found {
+				text = redact(text, encoded)
+			}
 			text = redact(text, password)
 		}
 	}
