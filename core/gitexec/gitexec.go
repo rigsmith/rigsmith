@@ -59,7 +59,7 @@ func SetEnv(cmd *exec.Cmd, env []string) {
 		env = os.Environ()
 	}
 	getenv := lookup(env)
-	cmd.Env = append(env[:len(env):len(env)], l.environ(getenv)...)
+	cmd.Env = append(env[:len(env):len(env)], l.environ(getenv, isDir)...)
 }
 
 func prepare(cmd *exec.Cmd) *exec.Cmd {
@@ -97,7 +97,7 @@ type launch struct {
 }
 
 // environ returns the variables to add for one spawn, given its environment.
-func (l launch) environ(getenv func(string) string) []string {
+func (l launch) environ(getenv func(string) string, isDir func(string) bool) []string {
 	if l.lead == nil {
 		return nil
 	}
@@ -108,18 +108,39 @@ func (l launch) environ(getenv func(string) string) []string {
 	if getenv("PLINK_PROTOCOL") == "" {
 		env = append(env, "PLINK_PROTOCOL=ssh")
 	}
-	home := getenv("HOME")
-	if home == "" && getenv("HOMEDRIVE") != "" && getenv("HOMEPATH") != "" {
-		home = getenv("HOMEDRIVE") + getenv("HOMEPATH")
-	}
-	if home == "" {
-		home = getenv("USERPROFILE")
-	}
 	lead := l.lead
-	if home != "" {
+	if home := launcherHome(getenv, isDir); home != "" && isDir(home) {
 		lead = append(lead[:len(lead):len(lead)], filepath.Join(home, "bin"))
 	}
 	return append(env, "PATH="+strings.Join(append(lead, getenv("PATH")), pathSeparator))
+}
+
+// launcherHome is the HOME the launcher works out when none is set
+// (git-wrapper.c): %HOMEDRIVE%%HOMEPATH% when that is a directory and not the
+// system directory (a roaming share that is away, a service's profile), and
+// %USERPROFILE% otherwise. A HOME that is set is used as it is.
+func launcherHome(getenv func(string) string, isDir func(string) bool) string {
+	if home := getenv("HOME"); home != "" {
+		return home
+	}
+	if homePath := getenv("HOMEPATH"); homePath != "" {
+		if home := getenv("HOMEDRIVE") + homePath; !inSystemDir(home, getenv) && isDir(home) {
+			return home
+		}
+	}
+	return getenv("USERPROFILE")
+}
+
+// inSystemDir reports whether path is Windows' system directory
+// (%SystemRoot%\System32) or inside it.
+func inSystemDir(path string, getenv func(string) string) bool {
+	root := getenv("SystemRoot")
+	if root == "" {
+		return false
+	}
+	system := strings.ToLower(filepath.Clean(filepath.Join(root, "System32")))
+	path = strings.ToLower(filepath.Clean(path))
+	return path == system || strings.HasPrefix(path, system+string(filepath.Separator))
 }
 
 // pathSeparator is Windows' PATH separator, spelled out so the resolution can
@@ -130,26 +151,18 @@ const pathSeparator = ";"
 // starts git.exe from.
 var msystemFolders = []string{"mingw64", "clangarm64", "ucrt64", "clang64", "mingw32"}
 
-// resolve finds what PATH starts for `git` and, when that is Git for Windows'
-// launcher, the real git.exe beside it. Pure over its arguments, so it is
-// tested on every platform.
-func resolve(path string, getenv func(string) string, isFile, isDir func(string) bool, windows bool) launch {
+// resolve finds what exec starts for `git` (look, exec.LookPath in use) and,
+// when that is Git for Windows' launcher, the real git.exe beside it. A lookup
+// that fails, exec.ErrDot included, or that finds git through a relative PATH
+// entry, is plain `git`, so exec reports and refuses it as it always has. Pure
+// over its arguments, so it is tested on every platform.
+func resolve(look func() (string, error), getenv func(string) string, isFile, isDir func(string) bool, windows bool) launch {
 	plain := launch{path: "git"}
-	if !windows || path == "" {
+	if !windows {
 		return plain
 	}
-	found := ""
-	for _, dir := range strings.Split(path, pathSeparator) {
-		if dir = strings.Trim(strings.TrimSpace(dir), `"`); dir == "" {
-			continue
-		}
-		// The first git the way exec.LookPath finds it: each PATHEXT
-		// extension in turn, in each directory in turn.
-		if found = firstWithExt(filepath.Join(dir, "git"), getenv("PATHEXT"), isFile); found != "" {
-			break
-		}
-	}
-	if !strings.EqualFold(filepath.Ext(found), ".exe") {
+	found, err := look()
+	if err != nil || !windowsAbs(found) || !strings.EqualFold(filepath.Ext(found), ".exe") {
 		return plain
 	}
 	launcherDir := filepath.Dir(found)
@@ -184,20 +197,18 @@ func resolve(path string, getenv func(string) string, isFile, isDir func(string)
 	}
 }
 
-func firstWithExt(base, pathext string, isFile func(string) bool) string {
-	if pathext == "" {
-		pathext = ".com;.exe;.bat;.cmd"
+// windowsAbs reports whether p is an absolute Windows path (C:\x, or a UNC
+// \\server\share), spelled out so the resolution can be tested on every
+// platform.
+func windowsAbs(p string) bool {
+	if len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return true
 	}
-	for _, ext := range strings.Split(pathext, ";") {
-		if ext = strings.TrimSpace(ext); ext != "" && isFile(base+strings.ToLower(ext)) {
-			return base + strings.ToLower(ext)
-		}
-	}
-	return ""
+	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
 }
 
-// resolved remembers the launch for the PATH and MSYSTEM it was resolved
-// under, resolving again when either changes.
+// resolved remembers the launch for what exec.LookPath's answer depends on,
+// resolving again when any of it changes.
 var resolved struct {
 	sync.Mutex
 	key  string
@@ -209,11 +220,12 @@ func current() launch {
 	if runtime.GOOS != "windows" {
 		return launch{path: "git"}
 	}
-	key := os.Getenv("PATH") + "\x00" + os.Getenv("MSYSTEM") + "\x00" + os.Getenv("PATHEXT")
+	wd, _ := os.Getwd()
+	key := strings.Join([]string{os.Getenv("PATH"), os.Getenv("MSYSTEM"), os.Getenv("PATHEXT"), os.Getenv("NoDefaultCurrentDirectoryInExePath"), wd}, "\x00")
 	resolved.Lock()
 	defer resolved.Unlock()
 	if !resolved.set || resolved.key != key {
-		resolved.last = resolve(os.Getenv("PATH"), os.Getenv, isFile, isDir, true)
+		resolved.last = resolve(func() (string, error) { return exec.LookPath("git") }, os.Getenv, isFile, isDir, true)
 		resolved.key, resolved.set = key, true
 	}
 	return resolved.last

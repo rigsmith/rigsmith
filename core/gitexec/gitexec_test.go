@@ -14,7 +14,12 @@ import (
 // resolve and environ are pure, so Git for Windows' layout is made up here and
 // the tests run on every platform.
 
-var prefix = filepath.Join("C:", "Program Files", "Git")
+// An absolute Windows path on every platform (filepath.Join("C:", ...) is
+// drive-relative on Windows).
+var prefix = filepath.FromSlash("C:/Program Files/Git")
+
+// homeDirs are the home directories that exist in the made-up layout.
+var homeDirs = []string{"me", "h", "D:home"}
 
 func fakeFS(extra ...string) (isFile, isDir func(string) bool) {
 	files := map[string]bool{
@@ -26,17 +31,43 @@ func fakeFS(extra ...string) (isFile, isDir func(string) bool) {
 		files[f] = true
 	}
 	dirs := map[string]bool{filepath.Join(prefix, "usr", "bin"): true}
+	for _, d := range homeDirs {
+		dirs[d] = true
+	}
 	return func(p string) bool { return files[p] }, func(p string) bool { return dirs[p] }
+}
+
+// fakeLook is exec.LookPath over the made-up layout: each PATH directory in
+// turn, each PATHEXT extension in turn in each.
+func fakeLook(env map[string]string, isFile func(string) bool) func() (string, error) {
+	return func() (string, error) {
+		pathext := env["PATHEXT"]
+		if pathext == "" {
+			pathext = ".com;.exe;.bat;.cmd"
+		}
+		for _, dir := range strings.Split(env["PATH"], ";") {
+			if dir = strings.Trim(strings.TrimSpace(dir), `"`); dir == "" {
+				continue
+			}
+			for _, ext := range strings.Split(pathext, ";") {
+				if p := filepath.Join(dir, "git") + strings.ToLower(strings.TrimSpace(ext)); ext != "" && isFile(p) {
+					return p, nil
+				}
+			}
+		}
+		return "", exec.ErrNotFound
+	}
 }
 
 func resolveIn(env map[string]string, windows bool, extra ...string) launch {
 	isFile, isDir := fakeFS(extra...)
-	return resolve(env["PATH"], func(k string) string { return env[k] }, isFile, isDir, windows)
+	return resolve(fakeLook(env, isFile), func(k string) string { return env[k] }, isFile, isDir, windows)
 }
 
 func environIn(l launch, env map[string]string) map[string]string {
 	got := map[string]string{}
-	for _, kv := range l.environ(func(k string) string { return env[k] }) {
+	_, isDir := fakeFS()
+	for _, kv := range l.environ(func(k string) string { return env[k] }, isDir) {
 		k, v, _ := strings.Cut(kv, "=")
 		got[k] = v
 	}
@@ -114,28 +145,81 @@ func TestResolvePrefersTheMsystemAlreadySet(t *testing.T) {
 func TestResolveLeavesAGitThatIsNotTheLauncherAlone(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"the real git.exe itself (no usr/bin beside mingw64)": {"PATH": filepath.Join(prefix, "mingw64", "bin")},
-		"no git on PATH":                         {"PATH": filepath.Join("C:", "tools", "cmd")},
+		"no git on PATH":                         {"PATH": filepath.FromSlash("C:/tools/cmd")},
 		"empty PATH":                             {},
 		"a git.exe not in cmd or bin":            {"PATH": filepath.Join(prefix, "libexec")},
 		"a git.bat ahead of the launcher":        {"PATH": "wrap;" + filepath.Join(prefix, "cmd")},
-		"a launcher with no git.exe behind":      {"PATH": filepath.Join("D:", "Other", "cmd")},
-		"a cmd folder with no usr/bin beside it": {"PATH": filepath.Join("E:", "Lone", "cmd")},
+		"a launcher with no git.exe behind":      {"PATH": filepath.FromSlash("D:/Other/cmd")},
+		"a cmd folder with no usr/bin beside it": {"PATH": filepath.FromSlash("E:/Lone/cmd")},
 		"a git.cmd PATHEXT puts first":           {"PATH": filepath.Join(prefix, "cmd"), "PATHEXT": ".CMD;.EXE"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			extra := []string{
 				filepath.Join(prefix, "libexec", "git.exe"),
 				filepath.Join("wrap", "git.bat"),
-				filepath.Join("D:", "Other", "cmd", "git.exe"),
-				filepath.Join("E:", "Lone", "cmd", "git.exe"),
-				filepath.Join("E:", "Lone", "mingw64", "bin", "git.exe"),
+				filepath.FromSlash("D:/Other/cmd/git.exe"),
+				filepath.FromSlash("E:/Lone/cmd/git.exe"),
+				filepath.FromSlash("E:/Lone/mingw64/bin/git.exe"),
 				filepath.Join(prefix, "cmd", "git.cmd"),
 			}
 			l := resolveIn(env, true, extra...)
-			if l.path != "git" || l.lead != nil || l.environ(func(string) string { return "" }) != nil {
+			if l.path != "git" || l.lead != nil || l.environ(func(string) string { return "" }, func(string) bool { return true }) != nil {
 				t.Fatalf("got %+v, want plain git", l)
 			}
 		})
+	}
+}
+
+// exec.Command("git") refuses a git that only a relative PATH entry reaches
+// (exec.ErrDot); naming the real git.exe beside it must not get round that.
+func TestResolveLeavesARelativeOrFailedLookupToExec(t *testing.T) {
+	rel := filepath.Join("portable", "Git")
+	isFile, isDir := fakeFS(filepath.Join(rel, "cmd", "git.exe"), filepath.Join(rel, "mingw64", "bin", "git.exe"))
+	relDirs := func(p string) bool { return p == filepath.Join(rel, "usr", "bin") || isDir(p) }
+	getenv := func(string) string { return "" }
+	for name, look := range map[string]func() (string, error){
+		"a launcher through a relative PATH entry": func() (string, error) { return filepath.Join(rel, "cmd", "git.exe"), nil },
+		"a lookup exec refuses":                    func() (string, error) { return filepath.Join(prefix, "cmd", "git.exe"), exec.ErrDot },
+		"no git at all":                            func() (string, error) { return "", exec.ErrNotFound },
+	} {
+		if l := resolve(look, getenv, isFile, relDirs, true); l.path != "git" || l.lead != nil {
+			t.Fatalf("%s: got %+v, want plain git", name, l)
+		}
+	}
+	// The same layout found through an absolute entry is skipped as usual.
+	abs := func() (string, error) { return filepath.Join(prefix, "cmd", "git.exe"), nil }
+	if l := resolve(abs, getenv, isFile, isDir, true); l.path != filepath.Join(prefix, "mingw64", "bin", "git.exe") {
+		t.Fatalf("absolute launcher: got %+v", l)
+	}
+}
+
+// git-wrapper.c's HOME: a HOME that is set as it is; else HOMEDRIVE+HOMEPATH
+// when it is a directory and not the system directory; else USERPROFILE. Its
+// bin goes on PATH only when the home is there.
+func TestEnvironHomeFollowsTheLauncher(t *testing.T) {
+	sysRoot := filepath.FromSlash("C:/Windows")
+	system32 := filepath.Join(sysRoot, "System32")
+	homeDirs = append(homeDirs, system32)
+	t.Cleanup(func() { homeDirs = homeDirs[:len(homeDirs)-1] })
+	l := resolveIn(map[string]string{"PATH": filepath.Join(prefix, "cmd")}, true)
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string // the home whose bin leads PATH's tail, "" for none
+	}{
+		"HOMEDRIVE+HOMEPATH away: USERPROFILE":        {map[string]string{"HOMEDRIVE": `\\roam`, "HOMEPATH": `\away`, "USERPROFILE": "me"}, "me"},
+		"HOMEDRIVE+HOMEPATH is System32: USERPROFILE": {map[string]string{"HOMEDRIVE": "C:", "HOMEPATH": string(filepath.Separator) + filepath.Join("Windows", "System32"), "SystemRoot": sysRoot, "USERPROFILE": "me"}, "me"},
+		"HOMEDRIVE+HOMEPATH there":                    {map[string]string{"HOMEDRIVE": "D:", "HOMEPATH": "home", "USERPROFILE": "me"}, "D:home"},
+		"HOME set is kept":                            {map[string]string{"HOME": "h", "HOMEDRIVE": "D:", "HOMEPATH": "home", "USERPROFILE": "me"}, "h"},
+		"a home that is not there adds no bin":        {map[string]string{"USERPROFILE": "gone"}, ""},
+	} {
+		tc.env["PATH"] = "tail"
+		want := strings.Join([]string{filepath.Join(prefix, "mingw64", "bin"), filepath.Join(prefix, "usr", "bin")}, ";")
+		if tc.want != "" {
+			want += ";" + filepath.Join(tc.want, "bin")
+		}
+		if got := environIn(l, tc.env)["PATH"]; got != want+";tail" {
+			t.Fatalf("%s: PATH = %q, want %q", name, got, want+";tail")
+		}
 	}
 }
 
@@ -190,9 +274,20 @@ func mustLookGit(t *testing.T) string {
 func TestCommandRunsHooks(t *testing.T) {
 	mustLookGit(t)
 	dir := t.TempDir()
+	// Variables naming another repository would send git there instead.
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(name) {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR":
+			continue
+		}
+		env = append(env, kv)
+	}
 	git := func(args ...string) {
 		t.Helper()
 		cmd := Command(args...)
+		SetEnv(cmd, env)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)

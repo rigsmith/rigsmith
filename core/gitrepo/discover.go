@@ -29,11 +29,89 @@ type discovered struct {
 	common string // the common git directory, absolute
 	real   string // the directory asked about, symlinks resolved
 	dotGit string // top/.git's contents when it is a file (a linked worktree), "" when it is a directory
+	gitDir string // the worktree's own git directory, absolute
+	// deps are the files whose contents also decide git's answer, as they
+	// read when it was given (absent: no entry): the config files that can set
+	// core.worktree, and a linked worktree's commondir and gitdir.
+	deps map[string][]byte
+}
+
+// depFiles lists the files besides .git that d's answer rests on.
+func (d *discovered) depFiles() []string {
+	files := []string{filepath.Join(d.common, "config"), filepath.Join(d.gitDir, "config.worktree")}
+	if d.dotGit != "" {
+		files = append(files, filepath.Join(d.gitDir, "commondir"), filepath.Join(d.gitDir, "gitdir"))
+	}
+	return files
+}
+
+// readDep reads one dependency file as it is now. Of a config file it keeps
+// only the lines that can move the work tree or the repository (section
+// headers, and lines naming worktree, bare or include), so rig's own writes
+// to other keys, which are many, do not send discovery back to git.
+func readDep(file string) ([]byte, bool) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, false
+	}
+	if base := filepath.Base(file); base != "config" && base != "config.worktree" {
+		return b, true
+	}
+	var kept []byte
+	for _, line := range strings.Split(string(b), "\n") {
+		l := strings.ToLower(strings.TrimSpace(line))
+		if strings.HasPrefix(l, "[") || strings.Contains(l, "worktree") || strings.Contains(l, "bare") || strings.Contains(l, "include") {
+			kept = append(append(kept, l...), '\n')
+		}
+	}
+	return kept, true
+}
+
+// readDeps reads d's dependency files as they are now.
+func (d *discovered) readDeps() map[string][]byte {
+	deps := map[string][]byte{}
+	for _, f := range d.depFiles() {
+		if b, ok := readDep(f); ok {
+			deps[f] = b
+		}
+	}
+	return deps
+}
+
+// gitDirOf is the git directory a worktree's .git names: top/.git itself, or
+// the path in a .git file's "gitdir:" line, relative to top when relative.
+func gitDirOf(topDir, dotGit string) string {
+	if dotGit == "" {
+		return filepath.Join(topDir, ".git")
+	}
+	dir := strings.TrimSpace(strings.TrimPrefix(strings.SplitN(dotGit, "\n", 2)[0], "gitdir:"))
+	if dir = filepath.FromSlash(dir); !filepath.IsAbs(dir) {
+		dir = filepath.Join(topDir, dir)
+	}
+	return filepath.Clean(dir)
+}
+
+// validHead reports whether gitDir has a HEAD git accepts: a symbolic ref or
+// an object id.
+func validHead(gitDir string) bool {
+	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if err != nil {
+		return false
+	}
+	head := strings.TrimSpace(string(b))
+	if strings.HasPrefix(head, "ref: refs/") {
+		return true
+	}
+	if len(head) != 40 && len(head) != 64 {
+		return false
+	}
+	return strings.Trim(head, "0123456789abcdef") == ""
 }
 
 // valid reports whether git would still give d's answer for real: no .git has
-// appeared between it and top, top/.git is the same entry, and the common
-// directory is still there.
+// appeared between it and top, top/.git is the same entry, the common
+// directory is still there, the git directory still has a HEAD, and the files
+// that can move the work tree or the common directory read as they did.
 func (d *discovered) valid() bool {
 	for a := d.real; !samePath(a, d.topDir); a = filepath.Dir(a) {
 		if _, err := os.Lstat(filepath.Join(a, ".git")); !os.IsNotExist(err) {
@@ -54,8 +132,17 @@ func (d *discovered) valid() bool {
 	} else if b, err := os.ReadFile(filepath.Join(d.topDir, ".git")); err != nil || d.dotGit == "" || string(b) != d.dotGit {
 		return false
 	}
-	info, err = os.Stat(d.common)
-	return err == nil && info.IsDir()
+	if info, err = os.Stat(d.common); err != nil || !info.IsDir() || !validHead(d.gitDir) {
+		return false
+	}
+	for _, f := range d.depFiles() {
+		b, has := readDep(f)
+		was, had := d.deps[f]
+		if has != had || !bytes.Equal(b, was) {
+			return false
+		}
+	}
+	return true
 }
 
 func samePath(a, b string) bool {
@@ -149,6 +236,8 @@ func remember(dir, top, common string) {
 		}
 		d.dotGit = string(b)
 	}
+	d.gitDir = gitDirOf(d.topDir, d.dotGit)
+	d.deps = d.readDeps()
 	// An answer this can't check later (a path spelled differently from
 	// git's, a work tree whose .git is elsewhere) is not kept.
 	if !d.valid() {
@@ -163,7 +252,9 @@ func remember(dir, top, common string) {
 	// top's own answer is the same, and stack verbs open it next.
 	if _, topKey, ok := discoveryKey(d.topDir); ok && topKey != key {
 		if topReal, err := filepath.EvalSymlinks(d.topDir); err == nil && samePath(topReal, d.topDir) {
-			discovery.m[topKey] = &discovered{top: top, topDir: d.topDir, common: d.common, real: topReal, dotGit: d.dotGit}
+			topD := *d
+			topD.real = topReal
+			discovery.m[topKey] = &topD
 		}
 	}
 }
@@ -218,20 +309,24 @@ func localConfigFile(ctx context.Context, dir string) (string, []byte) {
 	d := cachedDiscovery(dir)
 	if d == nil {
 		// Discovering costs one git call, and the key is usually read again;
-		// where it gave nothing to keep, it isn't tried again.
+		// where it gave nothing to keep, it isn't tried again. A repository
+		// whose kept answer went stale (its config moved the work tree, say)
+		// gave something to keep before, so it is asked again.
 		_, key, _ := discoveryKey(dir)
 		discovery.Lock()
 		probed := discovery.probed[key]
-		if !probed {
-			if len(discovery.probed) >= cacheLimit {
-				discovery.probed = map[string]bool{}
-			}
-			discovery.probed[key] = true
-		}
 		discovery.Unlock()
 		if !probed {
 			if _, err := toplevel(ctx, dir); err == nil {
 				d = cachedDiscovery(dir)
+			}
+			if d == nil {
+				discovery.Lock()
+				if len(discovery.probed) >= cacheLimit {
+					discovery.probed = map[string]bool{}
+				}
+				discovery.probed[key] = true
+				discovery.Unlock()
 			}
 		}
 	}

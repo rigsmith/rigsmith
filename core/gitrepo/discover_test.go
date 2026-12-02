@@ -117,6 +117,97 @@ func TestToplevelSeesALinkedWorktreeRepointed(t *testing.T) {
 	}
 }
 
+func TestToplevelSeesCoreWorktreeSet(t *testing.T) {
+	ctx := context.Background()
+	root := realDir(t)
+	mustGit(t, root, "init", "-q")
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	other := realDir(t)
+	mustGit(t, root, "config", "core.worktree", other)
+	got, err := (&Repo{Dir: root}).Toplevel(ctx)
+	if want := mustGit(t, root, "rev-parse", "--show-toplevel"); err != nil || got != want {
+		t.Fatalf("after core.worktree was set, Toplevel = %q, %v; want git's %q", got, err, want)
+	}
+}
+
+// rig writes its own keys to the repository config often; only lines that
+// can move the work tree or the repository send discovery back to git.
+func TestToplevelStaysCachedAcrossOtherConfigWrites(t *testing.T) {
+	ctx := context.Background()
+	root := realDir(t)
+	mustGit(t, root, "init", "-q")
+	mustGit(t, root, "config", "rig.test", "one")
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, root, "config", "rig.test", "two")
+	noGit(t)
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+		t.Fatalf("a write to another key dropped the cached discovery: %v", err)
+	}
+}
+
+// A repository whose kept answer went stale is discovered again on the next
+// LocalConfig, however often that happens, and is kept again.
+func TestLocalConfigRediscoversAfterEachInvalidation(t *testing.T) {
+	ctx := context.Background()
+	root := realDir(t)
+	mustGit(t, root, "init", "-q")
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range []string{"first", "second"} {
+		mustGit(t, root, "config", section+".key", "v") // a new section header
+		if got, err := LocalConfig(ctx, root, section+".key"); err != nil || strings.TrimSpace(got) != "v" {
+			t.Fatalf("LocalConfig(%s.key) = %q, %v", section, got, err)
+		}
+	}
+	noGit(t)
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+		t.Fatalf("not kept again after the second invalidation: %v", err)
+	}
+}
+
+func TestToplevelSeesALinkedWorktreeCommondirChanged(t *testing.T) {
+	ctx := context.Background()
+	base := realDir(t)
+	main := filepath.Join(base, "main")
+	mustGit(t, base, "init", "-q", "main")
+	mustGit(t, main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+	wt := filepath.Join(base, "wt")
+	mustGit(t, main, "worktree", "add", "-q", "-b", "wt", wt)
+	mustGit(t, base, "init", "-q", "--bare", "other.git")
+	if _, err := (&Repo{Dir: wt}).Toplevel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admin := filepath.Join(main, ".git", "worktrees", "wt")
+	if err := os.WriteFile(filepath.Join(admin, "commondir"), []byte(filepath.Join(base, "other.git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	noGit(t)
+	if _, err := (&Repo{Dir: wt}).Toplevel(ctx); err == nil {
+		t.Fatal("answered from the cache after the worktree's commondir changed")
+	}
+}
+
+func TestOpenSeesAMissingHead(t *testing.T) {
+	ctx := context.Background()
+	root := realDir(t)
+	mustGit(t, root, "init", "-q")
+	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, ".git", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	noGit(t)
+	if _, err := Open(ctx, root); err == nil {
+		t.Fatal("Open answered from the cache for a git directory with no HEAD")
+	}
+}
+
 func TestToplevelLeavesGitDirToGit(t *testing.T) {
 	ctx := context.Background()
 	root := realDir(t)
