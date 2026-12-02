@@ -66,7 +66,7 @@ the registry:
   `env:NAME`), else the `NUGET_USER` environment variable, which needs no
   config at all. With no `dotnet.packageSource`, packages go to
   `https://api.nuget.org/v3/index.json`. See
-  [NuGet.org in a GitHub workflow](#nuget-org-in-a-github-workflow).
+  [NuGet.org in a GitHub workflow](#nugetorg-in-a-github-workflow).
 
 Then grant the workflow an id-token and drop the token secret:
 

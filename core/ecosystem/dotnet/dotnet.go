@@ -58,7 +58,7 @@ var (
 	// Microsoft.NET.Test.Sdk marks a project as a test project (IsTestProject),
 	// and NuGet's pack targets default a test project's IsPackable to false.
 	// Read from the csproj only, where `dotnet new` and every test template
-	// put it.
+	// put it, and only where it is unconditional: see unconditionalTestSdk.
 	testSdkRe = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"Microsoft\.NET\.Test\.Sdk"`)
 	// A project whose version is MinVer's to compute says so in one of two
 	// ways: the package reference — a PackageReference in the project, or a
@@ -69,6 +69,7 @@ var (
 	projectRefRe     = regexp.MustCompile(`<ProjectReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
 	packageRefRe     = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
 	propertyGroupRe  = regexp.MustCompile(`<PropertyGroup[^>]*>`)
+	itemGroupRe      = regexp.MustCompile(`<ItemGroup[^>]*>`)
 	conditionAttrRe  = regexp.MustCompile(`\bCondition\s*=`)
 	conditionValueRe = regexp.MustCompile(`(?s)\bCondition\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	// One MSBuild string predicate on a well-known project property, in the
@@ -626,7 +627,7 @@ func packable(csprojPath, csprojText string) bool {
 	if value, declared := isPackableValue(csprojPath, texts); declared {
 		return value
 	}
-	if testSdkRe.MatchString(texts[len(texts)-1]) {
+	if unconditionalTestSdk(texts[len(texts)-1]) {
 		return false
 	}
 	for _, text := range texts {
@@ -672,7 +673,32 @@ func neverPacks(csprojPath, csprojText string) bool {
 	if value, declared := isPackableValue(csprojPath, texts); declared {
 		return !value
 	}
-	return testSdkRe.MatchString(texts[len(texts)-1])
+	return unconditionalTestSdk(texts[len(texts)-1])
+}
+
+// unconditionalTestSdk reports whether a project references
+// Microsoft.NET.Test.Sdk with no Condition on the PackageReference or on its
+// ItemGroup it is in. A conditional reference decides nothing, since
+// conditions are not evaluated here: the project falls through to the other
+// rules, and stays a package if they say so, as it did before this rule. The
+// text must already have had its comments stripped.
+func unconditionalTestSdk(text string) bool {
+	for _, m := range testSdkRe.FindAllStringIndex(text, -1) {
+		tagEnd := strings.IndexByte(text[m[0]:], '>')
+		if tagEnd < 0 {
+			tagEnd = len(text) - m[0]
+		}
+		if conditionAttrRe.MatchString(text[m[0] : m[0]+tagEnd]) {
+			continue
+		}
+		// A PackageReference lives in an ItemGroup, so the last one opened
+		// before it is the one it is in.
+		if open := itemGroupRe.FindAllString(text[:m[0]], -1); len(open) > 0 && conditionAttrRe.MatchString(open[len(open)-1]) {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 // projectTexts is the text of each file a project's properties come from, in

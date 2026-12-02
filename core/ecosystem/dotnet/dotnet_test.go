@@ -351,6 +351,54 @@ func TestDiscoverDropsVersionedProjectsThatNeverPack(t *testing.T) {
 	}
 }
 
+// A Microsoft.NET.Test.Sdk reference counts only unconditionally. Under a
+// Condition, on the reference itself or on its ItemGroup, it decides nothing,
+// and a versioned library stays in discovery as it did before the test-SDK
+// rule; unconditional, it still keeps a project out.
+func TestDiscoverIgnoresConditionalTestSdkReferences(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "src", "OnItem", "OnItem.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" Condition="false" />
+  </ItemGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "src", "OnGroup", "OnGroup.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup Condition="false">
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+  </ItemGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "src", "AfterGroup", "AfterGroup.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup Condition="false">
+    <None Include="x" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+  </ItemGroup>
+</Project>`)
+
+	resp, err := New().Discover(context.Background(), plugin.DiscoverRequest{RepoRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range resp.Packages {
+		got = append(got, p.Name)
+	}
+	slices.Sort(got)
+	if want := []string{"OnGroup", "OnItem"}; !slices.Equal(got, want) {
+		t.Errorf("packages = %v, want %v", got, want)
+	}
+}
+
 // MSBuild imports only the nearest Directory.Build.props, so an outer one that
 // says IsPackable false reaches a project only through a nearer file that
 // imports it. Shadowed, it keeps no one out: a versioned project under a nearer
