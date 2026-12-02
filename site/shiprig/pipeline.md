@@ -447,6 +447,10 @@ simply never read, so a `"npm"` block configures nothing at all.
   to, and the account name sent to a private feed that asks for credentials.
   Like `auth`, it takes `env:NAME`, so a workflow can pass it from a secret; a
   publish over OIDC fails, naming the variable, when it is unset or empty.
+  When `user` isn't set at all, the OIDC exchange reads the `NUGET_USER`
+  environment variable instead, so trusted publishing to nuget.org needs no
+  config: the job grants `id-token: write` and sets `NUGET_USER` from a
+  secret, with no `dotnet.auth` and no NuGet login step.
 - **`provenance`** (node) is `"auto"` (default: attest whenever the run is in
   GitHub Actions with an id-token, `id-token: write`), `"always"` (attest or
   fail) or `"off"`. Whenever it doesn't attest, shiprig passes

@@ -275,9 +275,8 @@ func TestDiscoverPackableFromConditionalPropsAndGlobalMinVer(t *testing.T) {
 }
 
 // A version in the tree does not make a project a package. With the version
-// in a shared Directory.Build.props, as brightshore/mjml-tailwind has it, every
-// project under it inherits a number — the tests and samples beside the two
-// libraries too. IsPackable false keeps one out, inline or from a props file
+// in a shared Directory.Build.props, every project under it inherits a
+// number — the tests and samples beside the two libraries too. IsPackable false keeps one out, inline or from a props file
 // it inherits, and so does a test project left at the SDK's default; one that
 // says true again is still a package. Asked for identity rather than release
 // readiness, discovery lists them all, as before.

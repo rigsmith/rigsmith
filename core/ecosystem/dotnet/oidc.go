@@ -18,6 +18,8 @@ import (
 const (
 	nugetAudience        = "https://www.nuget.org"
 	nugetTokenServiceURL = "https://www.nuget.org/api/v2/token"
+	// nugetUserEnv names the account when `dotnet.user` is not set.
+	nugetUserEnv = "NUGET_USER"
 )
 
 // nugetOIDCKey mints an OIDC id-token from the CI provider and exchanges it at
@@ -26,17 +28,28 @@ const (
 // NuGet's, so it lives here.
 //
 // NuGet's exchange is keyed to a username — the NuGet account that created the
-// trusted-publishing policy — so user is required.
+// trusted-publishing policy — so user is required: `dotnet.user`, else the
+// NUGET_USER environment variable, read as an env: reference is. With the
+// fallback a workflow needs only id-token: write and NUGET_USER from a secret.
 func nugetOIDCKey(ctx context.Context, user string) (string, error) {
+	return nugetOIDCKeyAt(ctx, nugetTokenServiceURL, user)
+}
+
+// nugetOIDCKeyAt is nugetOIDCKey against a given token service, for tests.
+func nugetOIDCKeyAt(ctx context.Context, tokenServiceURL, user string) (string, error) {
 	if strings.TrimSpace(user) == "" {
-		return "", fmt.Errorf("NuGet OIDC needs a username: set `dotnet.user` to the NuGet account " +
-			"that created the trusted-publishing policy")
+		// Unset or empty is the error below, which names both fixes.
+		user, _ = auth.ResolveEnvValue("env:" + nugetUserEnv)
+	}
+	if strings.TrimSpace(user) == "" {
+		return "", fmt.Errorf("NuGet OIDC needs a username, the NuGet account that created the " +
+			"trusted-publishing policy: set `dotnet.user`, or set the " + nugetUserEnv + " environment variable")
 	}
 	idToken, err := auth.FetchIDToken(ctx, nugetAudience)
 	if err != nil {
 		return "", err
 	}
-	return exchangeNugetKey(ctx, nugetTokenServiceURL, user, idToken)
+	return exchangeNugetKey(ctx, tokenServiceURL, user, idToken)
 }
 
 // exchangeNugetKey POSTs the id-token (+ username) to NuGet's token service and

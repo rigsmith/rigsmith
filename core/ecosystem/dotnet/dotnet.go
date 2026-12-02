@@ -463,7 +463,7 @@ func (a *Adapter) ReleaseInit(ctx context.Context, req plugin.ReleaseInitRequest
 		return plugin.ReleaseInitResponse{
 			Notes: []string{
 				"publishes to NuGet.org via OIDC trusted publishing — no NUGET_API_KEY needed",
-				"one-time: create a Trusted Publishing policy (nuget.org → account → Trusted Publishing) and set `dotnet.user` to its creator's username",
+				"one-time: create a Trusted Publishing policy (nuget.org → account → Trusted Publishing) and set `dotnet.user`, or the NUGET_USER environment variable, to its creator's username",
 				"CI must grant `id-token: write`",
 				"to use a key instead, set dotnet.oidc=\"off\" and provide NUGET_API_KEY (or dotnet.auth)",
 			},

@@ -340,7 +340,7 @@
         },
         "user": {
           "type": "string",
-          "description": "Registry account/subject some OIDC exchanges require (e.g. NuGet), and, for dotnet, the account name sent with `auth` to a private feed that checks it. \"env:NAME\" reads it from an environment variable, as `auth` does."
+          "description": "Registry account/subject some OIDC exchanges require (e.g. NuGet), and, for dotnet, the account name sent with `auth` to a private feed that checks it. \"env:NAME\" reads it from an environment variable, as `auth` does. Unset, NuGet's OIDC exchange reads NUGET_USER."
         },
         "publishDirs": {
          "type": "array",

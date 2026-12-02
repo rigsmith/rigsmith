@@ -59,8 +59,9 @@ the registry:
   this reason: as separate workflows, the second could never publish without a
   stored token, which is the thing trusted publishing exists to remove.
 - **crates.io** — crates.io → crate → Settings → Trusted Publishing
-- **NuGet.org** — nuget.org → account → Trusted Publishing (then set
-  `dotnet.user` to the policy creator's username)
+- **NuGet.org** — nuget.org → account → Trusted Publishing (then give shiprig
+  the policy creator's username: `dotnet.user`, or the `NUGET_USER`
+  environment variable from a secret, which needs no config at all)
 
 Then grant the workflow an id-token and drop the token secret:
 
