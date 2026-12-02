@@ -34,43 +34,17 @@ type releasedPublishFixture struct {
 func newReleasedPublishFixture(t *testing.T) *releasedPublishFixture {
 	t.Helper()
 	f := &releasedPublishFixture{t: t, status: "ahead", sibling: "lib", pkg: "Acme.Lib", deliveryMinimum: "2.0.0", prBase: "main", tree: map[string]string{}}
-	root := t.TempDir()
-	cursor := strings.Repeat("a", 40)
-	home := filepath.Join(root, "home")
-	lib := filepath.Join(root, "lib")
+	root, _ := releasedPublishTemplate.copy(t, func(t *testing.T, root string) struct{} {
+		buildReleasedPublishTemplate(t, root)
+		return struct{}{}
+	})
 	f.app = filepath.Join(root, "app")
-	for _, dir := range []string{home, lib, f.app} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		mustGitStack(t, dir, "init", "-q", "-b", "main")
-		mustGitStack(t, dir, "config", "user.name", "test")
-		mustGitStack(t, dir, "config", "user.email", "test@localhost")
-	}
-	write := func(dir, path, content string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(home, "rig.stack.jsonc", fmt.Sprintf(`{"repos":{"app":{"upstream":"github.com/acme/app","fork":"github.com/you/app"},"lib":{"upstream":"github.com/acme/lib","fork":"github.com/you/lib"}},"lastSync":{"app":%q,"lib":%q},"proposals":{"lib":{"topic":{"branch":"stack/topic"}}}}`, cursor, cursor))
-	write(lib, "Lib.csproj", `<Project><PropertyGroup><PackageId>Acme.Lib</PackageId><Version>1.0.0</Version></PropertyGroup></Project>`)
-	write(f.app, "App.csproj", `<Project><PropertyGroup><PackageId>Acme.App</PackageId><Version>1.0.0</Version></PropertyGroup><ItemGroup><PackageReference Include="Acme.Lib" Version="1.0.0" /><StackOnlyWarning Include="ACME0001" /></ItemGroup></Project>`)
-	write(f.app, "Code.cs", "#if STACK_ACME_LIB\nApi.New();\n#else\nApi.Old();\n#endif\n")
-	write(f.app, "Complex.cs", "#if STACK_ACME_LIB && OTHER\nApi.New();\n#endif\n")
-	// These would execute if the privileged job evaluated MSBuild or ran hooks.
-	write(f.app, ".rig.json", `{"build":"exit 99"}`)
-	for i, entry := range []struct{ name, dir string }{{"home", home}, {"lib", lib}, {"app", f.app}} {
-		mustGitStack(t, entry.dir, "add", ".")
-		mustGitStack(t, entry.dir, "commit", "-qm", "fixture")
-		bare := filepath.Join(root, entry.name+".git")
-		mustGitStack(t, entry.dir, "clone", "--bare", entry.dir, bare)
+	for i, name := range []string{"home", "lib", "app"} {
+		bare := filepath.Join(root, name+".git")
 		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), "url."+filepath.ToSlash(bare)+".insteadOf")
-		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), "https://github.com/acme/"+entry.name+".git")
-		if entry.name == "app" {
-			f.appBare = bare
-		}
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), "https://github.com/acme/"+name+".git")
 	}
+	f.appBare = filepath.Join(root, "app.git")
 	t.Setenv("GIT_CONFIG_COUNT", "3")
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
@@ -80,6 +54,43 @@ func newReleasedPublishFixture(t *testing.T) *releasedPublishFixture {
 	t.Setenv("GITHUB_TOKEN", "test")
 	t.Setenv("GITHUB_STEP_SUMMARY", "")
 	return f
+}
+
+var releasedPublishTemplate fixtureTemplate[struct{}]
+
+// buildReleasedPublishTemplate makes the home, lib and app repositories and a
+// bare clone of each, which the tests reach through url.insteadOf.
+func buildReleasedPublishTemplate(t *testing.T, root string) {
+	t.Helper()
+	cursor := strings.Repeat("a", 40)
+	home := filepath.Join(root, "home")
+	lib := filepath.Join(root, "lib")
+	app := filepath.Join(root, "app")
+	for _, dir := range []string{home, lib, app} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		mustGitStack(t, dir, "init", "-q", "-b", "main")
+		setGitIdentity(t, dir, "test", "test@localhost")
+	}
+	write := func(dir, path, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(home, "rig.stack.jsonc", fmt.Sprintf(`{"repos":{"app":{"upstream":"github.com/acme/app","fork":"github.com/you/app"},"lib":{"upstream":"github.com/acme/lib","fork":"github.com/you/lib"}},"lastSync":{"app":%q,"lib":%q},"proposals":{"lib":{"topic":{"branch":"stack/topic"}}}}`, cursor, cursor))
+	write(lib, "Lib.csproj", `<Project><PropertyGroup><PackageId>Acme.Lib</PackageId><Version>1.0.0</Version></PropertyGroup></Project>`)
+	write(app, "App.csproj", `<Project><PropertyGroup><PackageId>Acme.App</PackageId><Version>1.0.0</Version></PropertyGroup><ItemGroup><PackageReference Include="Acme.Lib" Version="1.0.0" /><StackOnlyWarning Include="ACME0001" /></ItemGroup></Project>`)
+	write(app, "Code.cs", "#if STACK_ACME_LIB\nApi.New();\n#else\nApi.Old();\n#endif\n")
+	write(app, "Complex.cs", "#if STACK_ACME_LIB && OTHER\nApi.New();\n#endif\n")
+	// These would execute if the privileged job evaluated MSBuild or ran hooks.
+	write(app, ".rig.json", `{"build":"exit 99"}`)
+	for _, entry := range []struct{ name, dir string }{{"home", home}, {"lib", lib}, {"app", app}} {
+		mustGitStack(t, entry.dir, "add", ".")
+		mustGitStack(t, entry.dir, "commit", "-qm", "fixture")
+		mustGitStack(t, entry.dir, "clone", "--bare", entry.dir, filepath.Join(root, entry.name+".git"))
+	}
 }
 func (f *releasedPublishFixture) serve(w http.ResponseWriter, q *http.Request) {
 	p := q.URL.Path
@@ -418,8 +429,7 @@ func TestStackReleasedPublishTransitive(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, core, "init", "-q", "-b", "main")
-	mustGitStack(t, core, "config", "user.name", "test")
-	mustGitStack(t, core, "config", "user.email", "test@localhost")
+	setGitIdentity(t, core, "test", "test@localhost")
 	files := map[string]string{
 		filepath.Join(core, "Core.csproj"): `<Project><PropertyGroup><PackageId>Acme.Core</PackageId><Version>1.0.0</Version></PropertyGroup></Project>`,
 		filepath.Join(lib, "Lib.csproj"):   `<Project><PropertyGroup><PackageId>Acme.Lib</PackageId><Version>1.0.0</Version></PropertyGroup><ItemGroup><PackageReference Include="Acme.Core" Version="1.0.0" /></ItemGroup></Project>`,

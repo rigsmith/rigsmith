@@ -16,26 +16,49 @@ type stackEdgeFixture struct {
 	base, track    map[string]string
 }
 
+var (
+	stackEdgeTemplate fixtureTemplate[stackEdgeFixture]
+	stackEdgeGit      reboundGitServer
+)
+
 func newStackEdgeFixture(t *testing.T) stackEdgeFixture {
 	t.Helper()
 	t.Setenv("RIG_STACK_CACHE", "")
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GH_TOKEN", "")
-	f := stackEdgeFixture{checkout: t.TempDir(), base: map[string]string{}, track: map[string]string{}}
-	f.server = newGitServer(t, t.TempDir())
+	root, ids := stackEdgeTemplate.copy(t, buildStackEdgeTemplate)
+	f := stackEdgeFixture{checkout: filepath.Join(root, "checkout"), seed: filepath.Join(root, "seed.git"), base: map[string]string{}, track: map[string]string{}}
+	f.server = stackEdgeGit.bind(t, filepath.Join(root, "server"))
+	for name, sha := range ids.base {
+		f.base[name] = sha
+	}
+	for name, sha := range ids.track {
+		f.track[name] = sha
+	}
+	return f
+}
+
+// buildStackEdgeTemplate makes the two-member stackspace every edge
+// reconstruction test starts from. Its manifest names the server's address,
+// so the server is one that each copy rebinds.
+func buildStackEdgeTemplate(t *testing.T, root string) stackEdgeFixture {
+	t.Helper()
+	f := stackEdgeFixture{checkout: filepath.Join(root, "checkout"), base: map[string]string{}, track: map[string]string{}}
+	if err := os.MkdirAll(f.checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.server = stackEdgeGit.bind(t, filepath.Join(root, "server"))
 	for _, name := range []string{"lib", "app"} {
 		f.server.seed(t, "acme/"+name, name)
 		fork := f.server.bare(t, "you/"+name)
 		f.base[name] = strings.TrimSpace(mustGitStack(t, f.server.path("acme/"+name), "rev-parse", "main"))
 		work := t.TempDir()
 		mustGitStack(t, work, "clone", "-q", f.server.path("acme/"+name), work)
-		mustGitStack(t, work, "config", "user.name", "test")
-		mustGitStack(t, work, "config", "user.email", "t@t")
 		if err := os.WriteFile(filepath.Join(work, "src", name+".txt"), []byte("carried fix\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		mustGitStack(t, work, "add", ".")
-		mustGitStack(t, work, "commit", "-qm", "integration snapshot")
+		mustGitStack(t, work, "-c", "user.name=test", "-c", "user.email=t@t", "commit", "-qm", "integration snapshot")
 		f.track[name] = strings.TrimSpace(mustGitStack(t, work, "rev-parse", "HEAD"))
 		mustGitStack(t, work, "push", "-q", fork, "HEAD:refs/heads/stack/integration")
 	}
@@ -49,11 +72,10 @@ func newStackEdgeFixture(t *testing.T) stackEdgeFixture {
 		"lastPropose": {"lib": "old-proposal", "app": "stack/integration"}
 	}`, f.server.spec("acme/lib"), f.server.spec("you/lib"), f.server.spec("acme/app"), f.server.spec("you/app"), f.base["lib"], f.base["app"]))
 	mustGitStack(t, f.checkout, "init", "-q")
-	mustGitStack(t, f.checkout, "config", "user.name", "test")
-	mustGitStack(t, f.checkout, "config", "user.email", "t@t")
+	setGitIdentity(t, f.checkout, "test", "t@t")
 	mustGitStack(t, f.checkout, "add", ".")
 	mustGitStack(t, f.checkout, "commit", "-qm", "manifest")
-	f.seed = filepath.Join(t.TempDir(), "seed.git")
+	f.seed = filepath.Join(root, "seed.git")
 	mustGitStack(t, f.checkout, "clone", "--bare", "-q", f.checkout, f.seed)
 	return f
 }

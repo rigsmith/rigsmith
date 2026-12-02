@@ -20,18 +20,39 @@ const edgeCIKey = "private-edge-key-do-not-print"
 type edgeCITestFeed struct {
 	*httptest.Server
 	mu                     sync.Mutex
+	t                      *testing.T
 	versions               []string
 	pushStatus, readStatus int
 	requests               []string
 	pushes                 [][]byte
 }
 
+// The feed's URL is in the edge CI template's manifest, so one feed serves
+// every copy for the whole package run, reset for each test.
+var sharedEdgeCIFeed struct {
+	once sync.Once
+	f    *edgeCITestFeed
+}
+
 func newEdgeCITestFeed(t *testing.T) *edgeCITestFeed {
 	t.Helper()
-	f := &edgeCITestFeed{pushStatus: http.StatusCreated}
+	sharedEdgeCIFeed.once.Do(func() {
+		sharedEdgeCIFeed.f = startEdgeCITestFeed()
+		onPackageExit(sharedEdgeCIFeed.f.Close)
+	})
+	f := sharedEdgeCIFeed.f
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.t, f.versions, f.pushStatus, f.readStatus, f.requests, f.pushes = t, nil, http.StatusCreated, 0, nil, nil
+	return f
+}
+
+func startEdgeCITestFeed() *edgeCITestFeed {
+	f := &edgeCITestFeed{}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		t := f.t
 		if strings.HasPrefix(r.URL.Path, "/public/") {
 			if r.Header.Get("X-NuGet-ApiKey") != "" {
 				t.Error("push credential sent to public release lookup")
@@ -96,7 +117,6 @@ func newEdgeCITestFeed(t *testing.T) *edgeCITestFeed {
 			w.WriteHeader(404)
 		}
 	}))
-	t.Cleanup(f.Close)
 	return f
 }
 
@@ -108,34 +128,56 @@ type edgeCITestFixture struct {
 	checkout, track, parent string
 }
 
+type edgeCITemplateState struct{ parent, track, base string }
+
+var (
+	edgeCITemplate fixtureTemplate[edgeCITemplateState]
+	edgeCIGit      reboundGitServer
+)
+
+// buildEdgeCITemplate makes the upstream, fork, stackspace checkout and its
+// bare seed that every edge CI test starts from.
+func buildEdgeCITemplate(t *testing.T, root string, feed *edgeCITestFeed) edgeCITemplateState {
+	t.Helper()
+	var s edgeCITemplateState
+	g := edgeCIGit.bind(t, filepath.Join(root, "server"))
+	checkout := filepath.Join(root, "checkout")
+	if err := os.MkdirAll(checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g.seed(t, "acme/lib", "lib")
+	g.commit(t, "acme/lib", "Lib.csproj", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><Version>1.2.3</Version><TargetFramework>net10.0</TargetFramework><IsPackable>true</IsPackable></PropertyGroup></Project>`, "project")
+	s.parent = strings.TrimSpace(mustGitStack(t, g.path("acme/lib"), "rev-parse", "main"))
+	g.bare(t, "you/lib")
+	work := t.TempDir()
+	mustGitStack(t, work, "clone", "-q", g.path("acme/lib"), work)
+	if err := os.WriteFile(filepath.Join(work, "fix.txt"), []byte("carried\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mustGitStack(t, work, "add", ".")
+	mustGitStack(t, work, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "carried fix")
+	s.track = strings.TrimSpace(mustGitStack(t, work, "rev-parse", "HEAD"))
+	mustGitStack(t, work, "push", "-q", g.path("you/lib"), "HEAD:refs/heads/stack/integration")
+	writeStackManifest(t, checkout, fmt.Sprintf(`{"repos":{"lib":{"upstream":%q,"fork":%q,"trackBranch":"stack/integration","publishPrefix":"You."}},"edge":{"lib":{"feed":%q,"pushKeySecret":"EDGE_FEED_KEY"}},"lastSync":{"lib":%q}}`, g.spec("acme/lib"), g.spec("you/lib"), feed.URL+"/index.json", s.parent))
+	mustGitStack(t, checkout, "init", "-q")
+	mustGitStack(t, checkout, "add", ".")
+	mustGitStack(t, checkout, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "seed")
+	s.base = strings.TrimSpace(mustGitStack(t, checkout, "rev-parse", "HEAD"))
+	mustGitStack(t, checkout, "clone", "-q", "--bare", checkout, filepath.Join(root, "seed.git"))
+	return s
+}
+
 func newEdgeCITestFixture(t *testing.T) *edgeCITestFixture {
 	t.Helper()
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("EDGE_FEED_KEY", edgeCIKey)
-	f := &edgeCITestFixture{g: newGitServer(t, t.TempDir()), f: newEdgeCITestFeed(t), checkout: t.TempDir()}
-	f.g.seed(t, "acme/lib", "lib")
-	f.g.commit(t, "acme/lib", "Lib.csproj", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><Version>1.2.3</Version><TargetFramework>net10.0</TargetFramework><IsPackable>true</IsPackable></PropertyGroup></Project>`, "project")
-	f.parent = strings.TrimSpace(mustGitStack(t, f.g.path("acme/lib"), "rev-parse", "main"))
-	f.g.bare(t, "you/lib")
-	work := t.TempDir()
-	mustGitStack(t, work, "clone", "-q", f.g.path("acme/lib"), work)
-	mustGitStack(t, work, "config", "user.name", "test")
-	mustGitStack(t, work, "config", "user.email", "test@localhost")
-	if err := os.WriteFile(filepath.Join(work, "fix.txt"), []byte("carried\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	mustGitStack(t, work, "add", ".")
-	mustGitStack(t, work, "commit", "-qm", "carried fix")
-	f.track = strings.TrimSpace(mustGitStack(t, work, "rev-parse", "HEAD"))
-	mustGitStack(t, work, "push", "-q", f.g.path("you/lib"), "HEAD:refs/heads/stack/integration")
-	writeStackManifest(t, f.checkout, fmt.Sprintf(`{"repos":{"lib":{"upstream":%q,"fork":%q,"trackBranch":"stack/integration","publishPrefix":"You."}},"edge":{"lib":{"feed":%q,"pushKeySecret":"EDGE_FEED_KEY"}},"lastSync":{"lib":%q}}`, f.g.spec("acme/lib"), f.g.spec("you/lib"), f.f.URL+"/index.json", f.parent))
-	mustGitStack(t, f.checkout, "init", "-q")
-	mustGitStack(t, f.checkout, "add", ".")
-	mustGitStack(t, f.checkout, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "seed")
-	base := strings.TrimSpace(mustGitStack(t, f.checkout, "rev-parse", "HEAD"))
-	seed := filepath.Join(t.TempDir(), "seed.git")
-	mustGitStack(t, f.checkout, "clone", "-q", "--bare", f.checkout, seed)
+	feed := newEdgeCITestFeed(t)
+	root, s := edgeCITemplate.copy(t, func(t *testing.T, root string) edgeCITemplateState {
+		return buildEdgeCITemplate(t, root, feed)
+	})
+	f := &edgeCITestFixture{g: edgeCIGit.bind(t, filepath.Join(root, "server")), f: feed, checkout: filepath.Join(root, "checkout"), parent: s.parent, track: s.track}
+	base, seed := s.base, filepath.Join(root, "seed.git")
 	f.o = stackEdgeCIOptions{Seed: seed, Member: "lib", Number: 7, Publish: filepath.Join(t.TempDir(), "edge.json"), Out: t.TempDir(), Allowed: f.g.addr, Client: f.f.Client(), PublicFeed: f.f.URL + "/public"}
 	version := "1.2.4-edge.7"
 	want := stackEdgeVerifyRequest{Version: version, MaxSize: 100_000_000, MemberIDs: map[string]string{"Lib": "You.Lib"}, Packages: []stackEdgeExpectedPackage{{OriginalID: "Lib", ID: "You.Lib", AssemblyBefore: "Lib", AssemblyAfter: "Lib"}}}

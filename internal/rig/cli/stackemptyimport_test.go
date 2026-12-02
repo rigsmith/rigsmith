@@ -19,8 +19,7 @@ func (g *gitServer) seedEmpty(t *testing.T, name string) {
 	bare := g.bare(t, name)
 	work := t.TempDir()
 	mustGitStack(t, work, "init", "-q", "-b", "main", work)
-	mustGitStack(t, work, "config", "user.email", "t@t")
-	mustGitStack(t, work, "config", "user.name", "t")
+	setGitIdentity(t, work, "t", "t@t")
 	mustGitStack(t, work, "commit", "-q", "--allow-empty", "-m", "nothing here")
 	mustGitStack(t, work, "push", "-q", bare, "main")
 }
@@ -55,8 +54,7 @@ func TestStackImportRefusesAnEmptyFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 	writeStackManifest(t, ws, fmt.Sprintf(`{
   "repos": {
     "hollow": { "upstream": %q, "fork": %q, "upstreamBranch": "main" }
@@ -119,8 +117,7 @@ func TestStackReimportsARemovedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 	manifest := fmt.Sprintf(`{
   "repos": {
     "libfoo": { "upstream": %q, "fork": %q, "upstreamBranch": "main" }
@@ -187,8 +184,7 @@ func TestStackStatusAndPullNameAMissingPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 	writeStackManifest(t, ws, fmt.Sprintf(`{
   "repos": {
     "libfoo": { "upstream": %q, "fork": %q, "upstreamBranch": "main" }

@@ -339,8 +339,7 @@ func TestGitrepoWsAdditions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustGitStack(t, src, "config", "user.email", "t@t")
-	mustGitStack(t, src, "config", "user.name", "t")
+	setGitIdentity(t, src, "t", "t@t")
 	if err := os.WriteFile(filepath.Join(src, "f.txt"), []byte("hi"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -391,8 +390,7 @@ func TestGitrepoWsAdditions(t *testing.T) {
 		if _, err := gitrepo.Init(ctx, other); err != nil {
 			t.Fatal(err)
 		}
-		mustGitStack(t, other, "config", "user.email", "t@t")
-		mustGitStack(t, other, "config", "user.name", "t")
+		setGitIdentity(t, other, "t", "t@t")
 		if err := os.WriteFile(filepath.Join(other, "lib.txt"), []byte("lib"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1244,8 +1242,7 @@ func TestStackPublishesAs(t *testing.T) {
 func TestStackPullDirtyGuardNamesTheManifest(t *testing.T) {
 	ctx := context.Background()
 	dir := inTempStackspace(t, stackTestManifest)
-	mustGitStack(t, dir, "config", "user.email", "t@t")
-	mustGitStack(t, dir, "config", "user.name", "t")
+	setGitIdentity(t, dir, "t", "t@t")
 	mustGitStack(t, dir, "add", "-A")
 	mustGitStack(t, dir, "commit", "-qm", "stack: stackspace manifest")
 

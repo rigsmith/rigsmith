@@ -26,15 +26,24 @@ type edgeStatusFixture struct {
 	adoptedHead                                           string
 }
 
-func newEdgeStatusFixture(t *testing.T) *edgeStatusFixture {
+var edgeStatusTemplate fixtureTemplate[edgeStatusFixture]
+
+// buildEdgeStatusTemplate makes the repositories every edge status test starts
+// from: an upstream with a released fix, a fork carrying it, and a stackspace
+// holding its integration receipt.
+func buildEdgeStatusTemplate(t *testing.T, root string) edgeStatusFixture {
 	t.Helper()
-	f := &edgeStatusFixture{ws: t.TempDir(), source: t.TempDir()}
-	f.git = newGitServer(t, t.TempDir())
+	f := &edgeStatusFixture{ws: filepath.Join(root, "ws"), source: filepath.Join(root, "source")}
+	for _, dir := range []string{f.ws, f.source} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.git = &gitServer{root: filepath.Join(root, "server")}
 	f.upstream = f.git.bare(t, "acme/lib")
 	f.fork = f.git.bare(t, "you/lib")
 	mustGitStack(t, f.source, "init", "-q", "-b", "main")
-	mustGitStack(t, f.source, "config", "user.email", "t@t")
-	mustGitStack(t, f.source, "config", "user.name", "t")
+	setGitIdentity(t, f.source, "t", "t@t")
 	f.write(t, f.source, "Lib.csproj", `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><PackageId>Lib</PackageId><Version>1.0.0</Version></PropertyGroup></Project>`)
 	f.write(t, f.source, "fix.txt", "original\n")
 	mustGitStack(t, f.source, "add", "-A")
@@ -58,12 +67,21 @@ func newEdgeStatusFixture(t *testing.T) *edgeStatusFixture {
 	f.release = strings.TrimSpace(mustGitStack(t, f.source, "rev-parse", "HEAD"))
 	mustGitStack(t, f.source, "push", "-q", f.upstream, "main")
 	mustGitStack(t, f.ws, "init", "-q", "-b", "main")
-	mustGitStack(t, f.ws, "config", "user.email", "t@t")
-	mustGitStack(t, f.ws, "config", "user.name", "t")
+	setGitIdentity(t, f.ws, "t", "t@t")
 	f.write(t, f.ws, "lib/Lib.csproj", string(f.read(t, f.source, "Lib.csproj")))
 	f.write(t, f.ws, "lib/fix.txt", "carried fix\n")
 	mustGitStack(t, f.ws, "fetch", "-q", f.fork, f.track)
 	mustGitStack(t, f.ws, "update-ref", "refs/rigsmith/integration/lib", f.track)
+	return edgeStatusFixture{base: f.base, fix: f.fix, track: f.track, release: f.release}
+}
+
+func newEdgeStatusFixture(t *testing.T) *edgeStatusFixture {
+	t.Helper()
+	root, ids := edgeStatusTemplate.copy(t, buildEdgeStatusTemplate)
+	f := &ids
+	f.ws, f.source = filepath.Join(root, "ws"), filepath.Join(root, "source")
+	f.git = newGitServer(t, filepath.Join(root, "server"))
+	f.upstream, f.fork = f.git.path("acme/lib"), f.git.path("you/lib")
 	f.api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
 			t.Errorf("status attempted a write: %s %s", r.Method, r.URL)

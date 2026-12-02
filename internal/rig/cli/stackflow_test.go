@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -44,8 +46,7 @@ func TestStackFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 	// libfoo uses the current key, libbar the older `branch` spelling, so the
 	// whole flow is walked once through each.
 	writeStackManifest(t, ws, fmt.Sprintf(`{
@@ -615,10 +616,11 @@ func newGitServer(t *testing.T, root string) *gitServer {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	execPath := strings.TrimSpace(mustGitStack(t, root, "--exec-path"))
-	backend := filepath.Join(execPath, "git-http-backend"+stackExeSuffix())
-	if _, err := os.Stat(backend); err != nil {
-		t.Skipf("git-http-backend not found at %s", backend)
+	backend, err := gitHTTPBackend()
+	if missing := (*gitHTTPBackendMissing)(nil); errors.As(err, &missing) {
+		t.Skip(err)
+	} else if err != nil {
+		t.Fatal(err)
 	}
 	srv := httptest.NewServer(&cgi.Handler{
 		Path: backend,
@@ -644,49 +646,51 @@ func (g *gitServer) bare(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	mustGitStack(t, g.root, "init", "-q", "--bare", "-b", "main", dir)
-	// Pushes over http are refused unless the repo opts in.
-	mustGitStack(t, dir, "config", "http.receivepack", "true")
+	// Pushes over http are refused unless the repo opts in. Appended rather
+	// than set with `git config`, which would be a second process per repo.
+	config, err := os.OpenFile(filepath.Join(dir, "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err == nil {
+		_, err = config.WriteString("[http]\n\treceivepack = true\n")
+		if closeErr := config.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	return dir
 }
 
 // seed creates a bare repo with one commit, so it looks like a real upstream.
 func (g *gitServer) seed(t *testing.T, name, file string) {
 	t.Helper()
-	bare := g.bare(t, name)
-	work := t.TempDir()
-	mustGitStack(t, work, "init", "-q", "-b", "main", work)
-	mustGitStack(t, work, "config", "user.email", "t@t")
-	mustGitStack(t, work, "config", "user.name", "t")
-	if err := os.MkdirAll(filepath.Join(work, "src"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, "src", file+".txt"), []byte(file+" v1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mustGitStack(t, work, "add", ".")
-	mustGitStack(t, work, "commit", "-qm", file+": initial")
-	mustGitStack(t, work, "push", "-q", bare, "main")
+	g.bare(t, name)
+	g.importCommit(t, name, "src/"+file+".txt", file+" v1\n", file+": initial", false)
 }
 
 // commit adds a commit to an upstream directly, standing in for another
 // contributor landing something while the stackspace was not looking.
 func (g *gitServer) commit(t *testing.T, name, file, body, msg string) {
 	t.Helper()
-	bare := g.path(name)
-	work := t.TempDir()
-	mustGitStack(t, work, "clone", "-q", bare, work)
-	mustGitStack(t, work, "config", "user.email", "t@t")
-	mustGitStack(t, work, "config", "user.name", "t")
-	full := filepath.Join(work, filepath.FromSlash(file))
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		t.Fatal(err)
+	g.importCommit(t, name, file, body, msg, true)
+}
+
+// importCommit writes one file into a new commit on the bare repo's main with
+// a single git fast-import, where a clone, add, commit and push would start
+// six processes. onMain builds on main's tip; otherwise main is created.
+func (g *gitServer) importCommit(t *testing.T, name, file, body, msg string, onMain bool) {
+	t.Helper()
+	var stream strings.Builder
+	fmt.Fprintf(&stream, "commit refs/heads/main\ncommitter t <t@t> %d +0000\ndata %d\n%s\n", time.Now().Unix(), len(msg)+1, msg)
+	if onMain {
+		stream.WriteString("from refs/heads/main^0\n")
 	}
-	if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
+	fmt.Fprintf(&stream, "M 100644 inline %s\ndata %d\n%s\n", file, len(body), body)
+	cmd := exec.Command("git", "--git-dir", g.path(name), "fast-import", "--quiet")
+	cmd.Stdin = strings.NewReader(stream.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git fast-import into %s: %v\n%s", name, err, out)
 	}
-	mustGitStack(t, work, "add", "-A")
-	mustGitStack(t, work, "commit", "-qm", msg)
-	mustGitStack(t, work, "push", "-q", "origin", "main")
 }
 
 // runVerb executes one stack command the way the CLI would, discarding output.
@@ -776,8 +780,7 @@ func TestStackPushDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 	writeStackManifest(t, ws, fmt.Sprintf(`{
   "repos": { "app": { "upstream": %[1]q, "fork": %[1]q, "upstreamBranch": "main", "owned": true } },
   "lastSync": { "app": %[2]q }
@@ -877,8 +880,7 @@ func TestStackProposeDryRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 	writeStackManifest(t, ws, fmt.Sprintf(`{
   "branchPrefix": "stack/",
   "repos": { "lib": { "upstream": %q, "fork": %q, "upstreamBranch": "main" } },
@@ -950,8 +952,7 @@ func twoFixStackspace(t *testing.T, work string, srv *gitServer, trackBranch str
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 
 	tip := strings.TrimSpace(mustGitStack(t, srv.path("acme/lib"), "rev-parse", "main"))
 	track := ""
@@ -1438,8 +1439,7 @@ func TestStackPullDryRunPreview(t *testing.T) {
 	tip := strings.TrimSpace(mustGitStack(t, srv.path("acme/app"), "rev-parse", "main"))
 	ws := t.TempDir()
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "you@example.com")
-	mustGitStack(t, ws, "config", "user.name", "you")
+	setGitIdentity(t, ws, "you", "you@example.com")
 	writeStackManifest(t, ws, fmt.Sprintf(`{"repos":{"app":{"upstream":%[1]q,"fork":%[1]q,"upstreamBranch":"main"}},"lastSync":{"app":%[2]q}}`, srv.spec("acme/app"), cursor))
 	mustGitStack(t, ws, "add", ".")
 	mustGitStack(t, ws, "commit", "-qm", "manifest")
@@ -1649,8 +1649,7 @@ func TestStackPushSquashMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustGitStack(t, ws, "init", "-q", "-b", "main")
-	mustGitStack(t, ws, "config", "user.email", "t@t")
-	mustGitStack(t, ws, "config", "user.name", "t")
+	setGitIdentity(t, ws, "t", "t@t")
 	writeStackManifest(t, ws, fmt.Sprintf(`{
   "repos": { "app": { "upstream": %[1]q, "fork": %[1]q, "upstreamBranch": "main", "owned": true } },
   "lastSync": { "app": %[2]q }

@@ -24,11 +24,7 @@ func TestStackEdgeCIReportDotnetE2E(t *testing.T) {
 	wantMoves := f.adoptedMoves(t)
 	t.Setenv("EDGE_FEED_KEY", "")
 	t.Setenv("RIG_STACK_CACHE", "")
-	exe := filepath.Join(t.TempDir(), "rig"+stackExeSuffix())
-	build := exec.CommandContext(ctx, "go", "build", "-o", exe, "../../../cmd/rig")
-	if b, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build rig: %s: %v", b, err)
-	}
+	exe := buildRigBinary(t)
 	old := stackCIExecutable
 	stackCIExecutable = func() (string, error) { return exe, nil }
 	t.Cleanup(func() { stackCIExecutable = old })
@@ -90,11 +86,7 @@ func TestStackEdgeCIReportFailureE2E(t *testing.T) {
 	f := newEdgeCITestFixture(t)
 	t.Setenv("EDGE_FEED_KEY", "")
 	t.Setenv("RIG_STACK_CACHE", "")
-	exe := filepath.Join(t.TempDir(), "rig"+stackExeSuffix())
-	build := exec.CommandContext(ctx, "go", "build", "-o", exe, "../../../cmd/rig")
-	if b, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build rig: %s: %v", b, err)
-	}
+	exe := buildRigBinary(t)
 	old := stackCIExecutable
 	stackCIExecutable = func() (string, error) { return exe, nil }
 	t.Cleanup(func() { stackCIExecutable = old })

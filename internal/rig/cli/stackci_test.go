@@ -29,8 +29,7 @@ func TestStackCIReplaceCheckout(t *testing.T) {
 	for _, p := range []string{checkout, fused} {
 		os.Mkdir(p, 0755)
 		mustGitStack(t, p, "init", "-q")
-		mustGitStack(t, p, "config", "user.name", "test")
-		mustGitStack(t, p, "config", "user.email", "t@t")
+		setGitIdentity(t, p, "test", "t@t")
 	}
 	os.WriteFile(filepath.Join(checkout, "only-in-pr"), []byte("PR tree"), 0755)
 	os.Mkdir(filepath.Join(checkout, "tests"), 0755)
@@ -89,8 +88,7 @@ func TestStackCIReplacePinsResolvedCommit(t *testing.T) {
 	checkout, fused := t.TempDir(), t.TempDir()
 	for _, dir := range []string{checkout, fused} {
 		mustGitStack(t, dir, "init", "-q")
-		mustGitStack(t, dir, "config", "user.name", "test")
-		mustGitStack(t, dir, "config", "user.email", "t@t")
+		setGitIdentity(t, dir, "test", "t@t")
 	}
 	for _, content := range []string{"resolved tree", "moved tree"} {
 		if err := os.WriteFile(filepath.Join(checkout, "content.txt"), []byte(content), 0600); err != nil {
@@ -159,8 +157,7 @@ func stackCIFlow(t *testing.T, failures bool) {
 	srv.seed(t, "acme/lib", "lib")
 	checkout := filepath.Join(work, "checkout")
 	mustGitStack(t, work, "clone", "--depth=1", "--branch=main", "file://"+srv.path("acme/app"), checkout)
-	mustGitStack(t, checkout, "config", "user.name", "test")
-	mustGitStack(t, checkout, "config", "user.email", "t@t")
+	setGitIdentity(t, checkout, "test", "t@t")
 	var contacts atomic.Int32
 	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		contacts.Add(1)
@@ -179,11 +176,7 @@ func stackCIFlow(t *testing.T, failures bool) {
 	writeStackManifest(t, checkout, fmt.Sprintf(`{"repos":{"app":{"upstream":%q,"fork":%q},"lib":{"upstream":%q,"fork":%q}},"lastSync":{"app":%q,"lib":%q}}`, strings.TrimPrefix(denied.URL, "http://")+"/acme/private", srv.spec("acme/app"), srv.spec("acme/lib"), srv.spec("acme/lib"), strings.TrimSpace(string(a)), strings.TrimSpace(string(b))))
 	mustGitStack(t, checkout, "add", ".")
 	mustGitStack(t, checkout, "commit", "-qm", "checkout-only PR")
-	exe := filepath.Join(work, "rig")
-	p := exec.Command("go", "build", "-o", exe, "../../../cmd/rig")
-	if out, e := p.CombinedOutput(); e != nil {
-		t.Fatalf("build: %v %s", e, out)
-	}
+	exe := buildRigBinary(t)
 	old := stackCIExecutable
 	stackCIExecutable = func() (string, error) { return exe, nil }
 	t.Cleanup(func() { stackCIExecutable = old })
@@ -215,8 +208,7 @@ func stackCIFlow(t *testing.T, failures bool) {
 		}
 		seedDir := filepath.Join(work, "seed-source")
 		mustGitStack(t, work, "init", seedDir)
-		mustGitStack(t, seedDir, "config", "user.name", "test")
-		mustGitStack(t, seedDir, "config", "user.email", "t@t")
+		setGitIdentity(t, seedDir, "test", "t@t")
 		data, err := os.ReadFile(filepath.Join(checkout, "rig.stack.jsonc"))
 		if err != nil {
 			t.Fatal(err)
@@ -525,8 +517,7 @@ func TestStackCIMaterializeSymlinks(t *testing.T) {
 			checkout := t.TempDir()
 			dest := t.TempDir()
 			mustGitStack(t, checkout, "init", "-q")
-			mustGitStack(t, checkout, "config", "user.name", "test")
-			mustGitStack(t, checkout, "config", "user.email", "t@t")
+			setGitIdentity(t, checkout, "test", "t@t")
 			if err := os.WriteFile(filepath.Join(checkout, "kept"), []byte("source"), 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -565,8 +556,7 @@ func TestStackCIMaterializePathEscape(t *testing.T) {
 	dest := t.TempDir()
 	outside := t.TempDir()
 	mustGitStack(t, checkout, "init", "-q")
-	mustGitStack(t, checkout, "config", "user.name", "test")
-	mustGitStack(t, checkout, "config", "user.email", "t@t")
+	setGitIdentity(t, checkout, "test", "t@t")
 	if err := os.Mkdir(filepath.Join(checkout, "src"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -612,8 +602,7 @@ func TestStackCIMaterializeSymlinkPermission(t *testing.T) {
 	checkout := t.TempDir()
 	dest := t.TempDir()
 	mustGitStack(t, checkout, "init", "-q")
-	mustGitStack(t, checkout, "config", "user.name", "test")
-	mustGitStack(t, checkout, "config", "user.email", "t@t")
+	setGitIdentity(t, checkout, "test", "t@t")
 	stackCITestSymlinkEntry(t, checkout, "link", "kept")
 	mustGitStack(t, checkout, "commit", "-qm", "committed symlink")
 	old := stackCISymlink

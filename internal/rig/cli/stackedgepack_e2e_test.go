@@ -193,8 +193,7 @@ func TestStackEdgePackReconstructedDotnetE2E(t *testing.T) {
 	upstream, fork := server.bare(t, "acme/Lib"), server.bare(t, "you/Lib")
 	work := t.TempDir()
 	mustGitStack(t, work, "init", "-q", "-b", "main")
-	mustGitStack(t, work, "config", "user.name", "test")
-	mustGitStack(t, work, "config", "user.email", "t@t")
+	setGitIdentity(t, work, "test", "t@t")
 	fixture, err := filepath.Abs(filepath.Join("..", "..", "..", "core", "ecosystem", "dotnet", "testdata", "edge-rename"))
 	if err != nil {
 		t.Fatal(err)

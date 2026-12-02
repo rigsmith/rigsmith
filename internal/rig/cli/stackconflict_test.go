@@ -20,8 +20,7 @@ func conflictedStackspace(t *testing.T, touchPrefix bool) (*gitrepo.Repo, string
 	t.Helper()
 	root := t.TempDir()
 	mustGitStack(t, root, "init", "-q", "-b", "main")
-	mustGitStack(t, root, "config", "user.email", "t@t")
-	mustGitStack(t, root, "config", "user.name", "t")
+	setGitIdentity(t, root, "t", "t@t")
 	write := func(rel, body string) {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

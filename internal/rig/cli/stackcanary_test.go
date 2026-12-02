@@ -237,8 +237,7 @@ func TestStackCanaryFlow(t *testing.T) {
 	from := strings.TrimSpace(string(b))
 	source := filepath.Join(work, "source")
 	mustGitStack(t, work, "clone", srv.path("acme/app"), source)
-	mustGitStack(t, source, "config", "user.name", "test")
-	mustGitStack(t, source, "config", "user.email", "test@localhost")
+	setGitIdentity(t, source, "test", "test@localhost")
 	if e = os.WriteFile(filepath.Join(source, "new-tip"), []byte("tip"), 0600); e != nil {
 		t.Fatal(e)
 	}
@@ -247,18 +246,13 @@ func TestStackCanaryFlow(t *testing.T) {
 	mustGitStack(t, source, "push", "origin", "main")
 	home := filepath.Join(work, "home")
 	mustGitStack(t, work, "init", home)
-	mustGitStack(t, home, "config", "user.name", "test")
-	mustGitStack(t, home, "config", "user.email", "test@localhost")
+	setGitIdentity(t, home, "test", "test@localhost")
 	writeStackManifest(t, home, fmt.Sprintf(`{"repos":{"app":{"upstream":%q,"fork":%q}},"lastSync":{"app":%q}}`, srv.spec("acme/app"), srv.spec("acme/app"), from))
 	mustGitStack(t, home, "add", ".")
 	mustGitStack(t, home, "commit", "-qm", "seed")
 	bare := filepath.Join(work, "home.git")
 	mustGitStack(t, work, "clone", "--bare", home, bare)
-	exe := filepath.Join(work, "rig")
-	p := exec.Command("go", "build", "-o", exe, "../../../cmd/rig")
-	if b, e := p.CombinedOutput(); e != nil {
-		t.Fatalf("%s %v", b, e)
-	}
+	exe := buildRigBinary(t)
 	old := stackCIExecutable
 	stackCIExecutable = func() (string, error) { return exe, nil }
 	defer func() { stackCIExecutable = old }()
@@ -310,8 +304,7 @@ func TestStackCanaryFlow(t *testing.T) {
 func TestStackCanaryRejectsForkNetworkCommit(t *testing.T) {
 	dir := t.TempDir()
 	mustGitStack(t, dir, "init", "-q", "-b", "main")
-	mustGitStack(t, dir, "config", "user.name", "test")
-	mustGitStack(t, dir, "config", "user.email", "test@localhost")
+	setGitIdentity(t, dir, "test", "test@localhost")
 	from, to := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	writeStackManifest(t, dir, fmt.Sprintf(`{"repos":{"app":{"upstream":"github.com/acme/app","fork":"github.com/you/app","upstreamBranch":"release/trusted"}},"lastSync":{"app":%q}}`, from))
 	mustGitStack(t, dir, "add", ".")
@@ -402,8 +395,7 @@ func canaryReviewSeed(t *testing.T) (string, string, []byte) {
 	t.Helper()
 	dir := t.TempDir()
 	mustGitStack(t, dir, "init", "-q", "-b", "main")
-	mustGitStack(t, dir, "config", "user.name", "test")
-	mustGitStack(t, dir, "config", "user.email", "test@localhost")
+	setGitIdentity(t, dir, "test", "test@localhost")
 	data := []byte(fmt.Sprintf(`{"repos":{"app":{"upstream":"github.com/acme/app","fork":"github.com/acme/app"},"core":{"upstream":"github.com/acme/core","fork":"github.com/acme/core"}},"lastSync":{"app":%q,"core":%q}}`, strings.Repeat("a", 40), strings.Repeat("a", 40)))
 	if err := os.WriteFile(filepath.Join(dir, "rig.stack.jsonc"), data, 0600); err != nil {
 		t.Fatal(err)
