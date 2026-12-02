@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/core/gitrepo"
 	"github.com/spf13/cobra"
 )
@@ -93,9 +94,9 @@ func stackEdgeAdopt(ctx context.Context, api stackDepsAPI, root string, m *stack
 	remote := stackRemoteURL(headRepo)
 	// No API-provided URL or ref reaches Git. Disable configured ref mappings,
 	// tags and submodule recursion so this fetch writes only head objects.
-	fetch := exec.CommandContext(ctx, "git", "--no-replace-objects", "fetch", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--refmap=", "--", remote, pr.Head.SHA)
+	fetch := gitexec.CommandContext(ctx, "--no-replace-objects", "fetch", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--refmap=", "--", remote, pr.Head.SHA)
 	fetch.Dir = root
-	fetch.Env = append(os.Environ(), stackAuthFor(ctx, headRepo).Env()...)
+	gitexec.SetEnv(fetch, append(os.Environ(), stackAuthFor(ctx, headRepo).Env()...))
 	if err := fetch.Run(); err != nil {
 		return fmt.Errorf("PR %s: fetching head commit from %s failed", raw, headRepo)
 	}
@@ -176,7 +177,7 @@ func stackEdgeAdoptTree(ctx context.Context, root, imported, name, tree string) 
 	if !found {
 		return "", fmt.Errorf("import commit has no member tree %s", name)
 	}
-	p := exec.CommandContext(ctx, "git", "--no-replace-objects", "mktree", "-z")
+	p := gitexec.CommandContext(ctx, "--no-replace-objects", "mktree", "-z")
 	p.Dir, p.Stdin = root, bytes.NewReader(bytes.Join(rows, []byte{0}))
 	b, err := p.Output()
 	if err != nil {

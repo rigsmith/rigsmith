@@ -10,9 +10,10 @@ import (
 )
 
 // Toplevel returns the absolute root of the work tree containing r.Dir.
+// It is kept for the process and reused while the repository's layout on disk
+// is unchanged.
 func (r *Repo) Toplevel(ctx context.Context) (string, error) {
-	out, err := runGit(ctx, r.Dir, "rev-parse", "--show-toplevel")
-	return strings.TrimSpace(out), err
+	return toplevel(ctx, r.Dir)
 }
 
 // BranchExists reports whether a local branch named name exists.

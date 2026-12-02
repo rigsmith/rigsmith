@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/rigsmith/rigsmith/core/gitexec"
 )
 
 // Resolve the whole set before fetching any executable source. Detail responses
@@ -121,7 +123,7 @@ func stackTopicAPI() (stackDepsAPI, error) {
 func stackTopicCheckCheckout(ctx context.Context, checkout string) error {
 	// Names only: neither the credential nor Git's diagnostics may enter logs.
 	// Include inherited config too; a global extraheader is equally accessible.
-	p := exec.CommandContext(ctx, "git", "config", "--name-only", "--get-regexp", `^http\..*extraheader$`)
+	p := gitexec.CommandContext(ctx, "config", "--name-only", "--get-regexp", `^http\..*extraheader$`)
 	p.Dir = checkout
 	names, err := p.Output()
 	if len(names) != 0 {

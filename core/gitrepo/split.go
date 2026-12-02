@@ -5,9 +5,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/rigsmith/rigsmith/core/gitexec"
 )
 
 // CommitSubtree commits the working-tree files matching pathspecs to branch using
@@ -117,9 +118,9 @@ func (r *Repo) gitDir(ctx context.Context) (string, error) {
 }
 
 func runGitEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	gitexec.SetEnv(cmd, append(os.Environ(), env...))
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb

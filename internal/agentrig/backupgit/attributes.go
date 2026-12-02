@@ -16,9 +16,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/rigsmith/rigsmith/core/gitexec"
 )
 
 const rule = "* -text -eol -filter -ident -working-tree-encoding"
@@ -174,7 +175,7 @@ func Validate(ctx context.Context, root string) error {
 }
 
 func git(ctx context.Context, root string, input []byte, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir, cmd.Stdin = root, bytes.NewReader(input)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

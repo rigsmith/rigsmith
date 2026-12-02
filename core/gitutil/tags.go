@@ -7,10 +7,10 @@ package gitutil
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/core/semver"
 )
 
@@ -446,7 +446,7 @@ func CommitPaths(ctx context.Context, repoRoot, message string, paths ...string)
 }
 
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

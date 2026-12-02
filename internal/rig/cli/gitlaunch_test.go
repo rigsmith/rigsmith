@@ -18,6 +18,10 @@ import (
 // run, with what the launcher would set (git-wrapper.c's setup_environment):
 // MSYSTEM and PLINK_PROTOCOL when unset, and PATH led by the MSYSTEM bin,
 // usr\bin (the sh that runs hooks) and %HOME%\bin.
+//
+// rig's own git calls already skip the launcher through core/gitexec; this
+// step is kept for the git the tests' helpers start with exec.Command, which
+// is most of what they start.
 
 // gitMsystemFolders are Git for Windows' MSYSTEM folders, the one its launcher
 // starts git.exe from.

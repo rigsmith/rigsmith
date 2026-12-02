@@ -18,6 +18,7 @@ import (
 	"github.com/rigsmith/rigsmith/core/config"
 	"github.com/rigsmith/rigsmith/core/doctor"
 	"github.com/rigsmith/rigsmith/core/doctorui"
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/core/gitrepo"
 	"github.com/rigsmith/rigsmith/core/gitutil"
 	"github.com/rigsmith/rigsmith/core/plugin"
@@ -112,7 +113,7 @@ func checkGit(ctx context.Context) doctor.Result {
 		return doctor.Result{Name: "git", Status: doctor.Fail, Detail: "not found",
 			Hint: "install git — changesets diff and tag against git history"}
 	}
-	v, err := exec.CommandContext(ctx, "git", "--version").Output()
+	v, err := gitexec.CommandContext(ctx, "--version").Output()
 	if err != nil {
 		// On PATH but won't run (broken install, permissions) — fail like "not
 		// found" rather than report OK with an empty version.

@@ -70,8 +70,9 @@ Shared terminal surface, so the four binaries look and behave like one family.
 
 | Package | What |
 |---|---|
+| `gitexec` | how every tool starts `git`: on Windows, the real `git.exe` behind Git for Windows' launcher, one process instead of two |
 | `gitutil` | tags, log, merge-base diffs — shells out to `git`, degrades when git or a repo is absent |
-| `gitrepo` | the wider transport: worktrees, branches, and clauderig's sync staging repo |
+| `gitrepo` | the wider transport: worktrees, branches, clauderig's sync staging repo, and repo discovery and local config remembered per process |
 | `worktree` | the worktree-layout convention (sibling directory, never nested) + review-window launcher |
 
 ---

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
 	"mvdan.cc/sh/v3/syntax"
@@ -56,11 +57,13 @@ func runExec(env []string, shell bool, commandOrArgv []string, dir string) ([]st
 			shellExe, flag = "cmd.exe", "/c"
 		}
 		cmd = exec.Command(shellExe, flag, commandOrArgv[0])
+	} else if commandOrArgv[0] == "git" {
+		cmd = gitexec.Command(commandOrArgv[1:]...)
 	} else {
 		cmd = exec.Command(commandOrArgv[0], commandOrArgv[1:]...)
 	}
 	cmd.Dir = dir
-	cmd.Env = env // nil inherits the current process environment
+	gitexec.SetEnv(cmd, env) // nil inherits the current process environment
 
 	combined, err := cmd.CombinedOutput()
 	lines := splitOutputLines(combined)
