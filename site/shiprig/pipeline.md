@@ -448,9 +448,10 @@ simply never read, so a `"npm"` block configures nothing at all.
   Like `auth`, it takes `env:NAME`, so a workflow can pass it from a secret; a
   publish over OIDC fails, naming the variable, when it is unset or empty.
   When `user` isn't set at all, the OIDC exchange reads the `NUGET_USER`
-  environment variable instead, so trusted publishing to nuget.org needs no
-  config: the job grants `id-token: write` and sets `NUGET_USER` from a
-  secret, with no `dotnet.auth` and no NuGet login step.
+  environment variable instead (see the walkthrough below).
+- **`packageSource`** (dotnet) is where packages are pushed: a URL or a
+  NuGet.config source name. Unset, it is nuget.org's
+  `https://api.nuget.org/v3/index.json`.
 - **`provenance`** (node) is `"auto"` (default: attest whenever the run is in
   GitHub Actions with an id-token, `id-token: write`), `"always"` (attest or
   fail) or `"off"`. Whenever it doesn't attest, shiprig passes
@@ -470,6 +471,37 @@ Precedence per registry: an explicit `auth` ref wins; otherwise OIDC when a CI
 context is present and not turned off; otherwise the ambient environment. See the
 [publish-auth guide](https://github.com/rigsmith/rigsmith/blob/main/docs/PUBLISH-AUTH-GUIDE.md)
 for the full matrix.
+
+### NuGet.org trusted publishing
+
+1. On nuget.org, under your account's Trusted Publishing, add a policy naming
+   the GitHub repository (owner and name) and the workflow file that
+   publishes, such as `release.yml`. A push from any other repository or file
+   is refused.
+2. Store the policy creator's nuget.org username as a repository secret,
+   `NUGET_USER`.
+3. In that workflow, grant the id-token write permission and pass the secret:
+
+```yaml
+permissions:
+  contents: write
+  id-token: write
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-dotnet@v4
+  - run: shiprig publish --yes
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NUGET_USER: ${{ secrets.NUGET_USER }}
+```
+
+No config entry, `dotnet.auth`, `NUGET_API_KEY` or NuGet login step is
+needed. Only projects that pack are released: an effective `IsPackable` of
+false (in the project or an inherited `Directory.Build.props`), or a test
+project referencing `Microsoft.NET.Test.Sdk` without setting it, keeps one
+out. Before the first real release, check with `shiprig publish-plan` or
+`shiprig publish --dry-run`, which prints the exact `dotnet nuget push` each
+package would run, with any password in the source URL masked.
 
 ## Publishing a pnpm workspace {#publishing-a-pnpm-workspace}
 

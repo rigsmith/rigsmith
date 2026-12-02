@@ -90,8 +90,13 @@ The whole workflow is wired:
   files are waiting to bump them (a dry run warns instead): run `shiprig version`
   and commit first, or `shiprig release` to do it all, or pass `--allow-pending`
   to publish the versions on disk anyway. Commit-derived changes don't count, since a
-  pipeline publishes before it tags. A NuGet version the feed already holds is
-  reported as skipped, "already on" the feed, not as pushed. In a pnpm
+  pipeline publishes before it tags. NuGet packages go to `dotnet.packageSource`
+  (a URL or a NuGet.config source name), else nuget.org's
+  `https://api.nuget.org/v3/index.json`; `--dry-run` prints the exact
+  `dotnet nuget push` it would run, with any password in the source URL
+  masked. A project whose effective `IsPackable` is false, or a test project
+  that leaves it at the default, is never released. A NuGet version the feed
+  already holds is reported as skipped, "already on" the feed, not as pushed. In a pnpm
   workspace each npm package is packed with pnpm, which rewrites `workspace:`
   ranges to real versions, and npm publishes that tarball; elsewhere a
   `workspace:` dependency is refused rather than shipped. npm provenance follows

@@ -25,7 +25,7 @@ once per secret).
 | config block | `node` | `cargo` | `dotnet` |
 | OIDC switch | `oidc: "auto"｜"off"` | same | same |
 | secret-ref | `auth: "op://…"` | same | same |
-| extra for OIDC | — | — | `user: "<nuget username>"` |
+| extra for OIDC | — | — | `user: "<nuget username>"` or `"env:NAME"`; unset, `NUGET_USER` |
 | provenance | `provenance: "auto"｜"always"｜"off"` | — | — |
 | env fallback | `NPM_TOKEN` | `CARGO_REGISTRY_TOKEN` | `NUGET_API_KEY` |
 
@@ -59,9 +59,14 @@ the registry:
   this reason: as separate workflows, the second could never publish without a
   stored token, which is the thing trusted publishing exists to remove.
 - **crates.io** — crates.io → crate → Settings → Trusted Publishing
-- **NuGet.org** — nuget.org → account → Trusted Publishing (then give shiprig
-  the policy creator's username: `dotnet.user`, or the `NUGET_USER`
-  environment variable from a secret, which needs no config at all)
+- **NuGet.org** — nuget.org → account → Trusted Publishing. The policy names
+  the GitHub repository (owner and name) and the workflow FILE that publishes,
+  such as `release.yml`; a push from any other repository or file is refused.
+  Then give shiprig the policy creator's username: `dotnet.user` (a name, or
+  `env:NAME`), else the `NUGET_USER` environment variable, which needs no
+  config at all. With no `dotnet.packageSource`, packages go to
+  `https://api.nuget.org/v3/index.json`. See
+  [NuGet.org in a GitHub workflow](#nuget-org-in-a-github-workflow).
 
 Then grant the workflow an id-token and drop the token secret:
 
@@ -78,6 +83,33 @@ steps:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # no NPM_TOKEN / CARGO_REGISTRY_TOKEN / NUGET_API_KEY needed
 ```
+
+### NuGet.org in a GitHub workflow
+
+The shortest setup needs no `.changeset/config.json` entry, no `NUGET_API_KEY`,
+no `dotnet.auth` and no NuGet login step (`NuGet/login`): the job grants the
+id-token write permission, and `NUGET_USER` comes from a secret holding the
+policy creator's nuget.org username.
+
+```yaml
+permissions:
+  contents: write
+  id-token: write
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-dotnet@v4
+  - run: shiprig publish --yes
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NUGET_USER: ${{ secrets.NUGET_USER }}
+```
+
+Only projects that pack are released: one whose effective `IsPackable` is
+false (in the project or a `Directory.Build.props` it inherits), or a test
+project referencing `Microsoft.NET.Test.Sdk` without setting it, is left out.
+Check before the first real release with `shiprig publish-plan`, or
+`shiprig publish --dry-run`, which prints the exact `dotnet nuget push` each
+package would run.
 
 ## Packages a build generates
 
