@@ -298,11 +298,8 @@ func newPublishCmd() *cobra.Command {
 						fmt.Fprintln(out, commands.DimStyle.Render("auth for "+ecoID+": "+src))
 					}
 				}
-				// The account an OIDC exchange is keyed to; `user` may name
-				// the environment variable holding it. Only OIDC needs it, so
-				// only OIDC fails without it.
-				user, userErr := ws.Config.EcoUser(ecoID)
-				if userErr != nil && oidc {
+				user, userErr := oidcUser(ws.Config, ecoID, oidc)
+				if userErr != nil {
 					results[i].err = fmt.Errorf("auth for %s: %w", p.Name, userErr)
 					return
 				}
@@ -669,6 +666,25 @@ func managerCredentialSource(ctx context.Context, cfg *config.Config, eco, npmAu
 		return ""
 	}
 	return r.Describe(name)
+}
+
+// oidcUser is the account an ecosystem's OIDC exchange is keyed to; `user` may
+// name the environment variable holding it. One that can't be resolved fails
+// only an OIDC publish whose exchange needs a user — NuGet's — and is sent as
+// empty everywhere else: npm and crates.io never read it, and a key-based
+// publish has no exchange.
+func oidcUser(cfg *config.Config, eco string, oidc bool) (string, error) {
+	user, err := cfg.EcoUser(eco)
+	if err != nil && oidc && ecoOIDCNeedsUser(eco) {
+		return "", err
+	}
+	return user, nil
+}
+
+// ecoOIDCNeedsUser reports whether an ecosystem's OIDC exchange is keyed to a
+// registry account. NuGet's is; npm's and crates.io's are not.
+func ecoOIDCNeedsUser(eco string) bool {
+	return eco == "dotnet"
 }
 
 // ecoSupportsOIDC reports whether an ecosystem can publish via OIDC trusted

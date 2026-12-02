@@ -351,6 +351,65 @@ func TestDiscoverDropsVersionedProjectsThatNeverPack(t *testing.T) {
 	}
 }
 
+// MSBuild imports only the nearest Directory.Build.props, so an outer one that
+// says IsPackable false reaches a project only through a nearer file that
+// imports it. Shadowed, it keeps no one out: a versioned project under a nearer
+// props file without the import stays in discovery, and so does an unversioned
+// one with a PackageId. Imported — by GetPathOfFileAbove or by a path naming
+// the file — the outer false applies again.
+func TestDiscoverReadsOnlyTheImportedDirectoryBuildProps(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "Directory.Build.props"), `<Project>
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "shadowed", "Directory.Build.props"), `<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "shadowed", "Versioned", "Versioned.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "shadowed", "Unversioned", "Unversioned.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Acme.Unversioned</PackageId>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "above", "Directory.Build.props"), `<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+</Project>`)
+	writeFile(t, filepath.Join(root, "above", "Imported", "Imported.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "path", "Directory.Build.props"), `<Project>
+  <Import Project="..\Directory.Build.props" />
+</Project>`)
+	writeFile(t, filepath.Join(root, "path", "ImportedByPath", "ImportedByPath.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>`)
+
+	resp, err := New().Discover(context.Background(), plugin.DiscoverRequest{RepoRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range resp.Packages {
+		got = append(got, p.Name)
+	}
+	slices.Sort(got)
+	if want := []string{"Acme.Unversioned", "Versioned"}; !slices.Equal(got, want) {
+		t.Errorf("packages = %v, want %v", got, want)
+	}
+}
+
 // packable's IsPackable rule: every IsPackable inside a PropertyGroup is read,
 // in import order (ancestor props, then the csproj); the last assignment that
 // APPLIES wins, a condition that cannot be read is tolerated as a true, and one

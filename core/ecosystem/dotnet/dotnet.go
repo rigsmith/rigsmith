@@ -83,6 +83,8 @@ var (
 	// other way to write it, GetPathOfFileAbove, resolves into a property first
 	// and is looked for by name; see importsPackagesPropsAbove.
 	packagesImportRe = regexp.MustCompile(`<Import[^>]*\bProject\s*=\s*"[^"]*Directory\.Packages\.props"`)
+	// The same for Directory.Build.props, which walks up the same way.
+	buildPropsImportRe = regexp.MustCompile(`<Import[^>]*\bProject\s*=\s*"[^"]*Directory\.Build\.props"`)
 )
 
 // versionElement records which element holds a project's bumpable number.
@@ -675,14 +677,25 @@ func neverPacks(csprojPath, csprojText string) bool {
 
 // projectTexts is the text of each file a project's properties come from, in
 // import order — outermost Directory.Build.props first, the csproj last — with
-// comments stripped.
+// comments stripped. MSBuild imports only the NEAREST Directory.Build.props; an
+// outer one applies only where the file below it imports it, so the walk goes
+// up only while each file says it does, as it does for Directory.Packages.props.
 func projectTexts(csprojPath, csprojText string) []string {
-	props := ancestorPropsFiles(csprojPath) // nearest first
-	var texts []string
-	for i := len(props) - 1; i >= 0; i-- {
-		if content, err := os.ReadFile(props[i]); err == nil {
-			texts = append(texts, stripXMLComments(string(content)))
+	var chain []string // nearest first
+	for _, props := range ancestorPropsFiles(csprojPath) {
+		content, err := os.ReadFile(props)
+		if err != nil {
+			break
 		}
+		text := stripXMLComments(string(content))
+		chain = append(chain, text)
+		if !importsFileAbove(text, propsFileName, buildPropsImportRe) {
+			break
+		}
+	}
+	texts := make([]string, 0, len(chain)+1)
+	for i := len(chain) - 1; i >= 0; i-- {
+		texts = append(texts, chain[i])
 	}
 	return append(texts, stripXMLComments(csprojText))
 }
@@ -729,11 +742,19 @@ func isPackableValue(csprojPath string, texts []string) (value, declared bool) {
 // and what a hand-written `..\Directory.Packages.props` nearly always is. The
 // text must already have had its comments stripped.
 func importsPackagesPropsAbove(text string) bool {
-	if packagesImportRe.MatchString(text) {
+	return importsFileAbove(text, packagesPropsFileName, packagesImportRe)
+}
+
+// importsFileAbove reports whether text imports the file called name from
+// further up the tree, by the rule importsPackagesPropsAbove documents:
+// importRe (an <Import> naming the file outright) or GetPathOfFileAbove of the
+// file together with an <Import>.
+func importsFileAbove(text, name string, importRe *regexp.Regexp) bool {
+	if importRe.MatchString(text) {
 		return true
 	}
-	if !strings.Contains(text, "GetPathOfFileAbove('Directory.Packages.props'") &&
-		!strings.Contains(text, `GetPathOfFileAbove("Directory.Packages.props"`) {
+	if !strings.Contains(text, "GetPathOfFileAbove('"+name+"'") &&
+		!strings.Contains(text, `GetPathOfFileAbove("`+name+`"`) {
 		return false
 	}
 	return strings.Contains(text, "<Import")

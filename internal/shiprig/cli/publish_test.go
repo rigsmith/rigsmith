@@ -132,6 +132,38 @@ func TestPublishOIDCStopsOnUnsetEnvUser(t *testing.T) {
 	}
 }
 
+// Only an exchange keyed to an account fails on a `user` it can't resolve.
+// npm and crates.io never read `user`, so an unset env:NAME there is not an
+// error even over OIDC, and nothing fails without OIDC.
+func TestOIDCUserFailsOnlyWhereTheExchangeNeedsIt(t *testing.T) {
+	cfg, err := config.Parse([]byte(`{
+		"dotnet": { "user": "env:SHIPRIG_TEST_UNSET_USER" },
+		"node":   { "user": "env:SHIPRIG_TEST_UNSET_USER" },
+		"cargo":  { "user": "env:SHIPRIG_TEST_UNSET_USER" }
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		eco     string
+		oidc    bool
+		wantErr bool
+	}{
+		{"dotnet", true, true},
+		{"dotnet", false, false},
+		{"node", true, false},
+		{"cargo", true, false},
+	} {
+		user, err := oidcUser(cfg, tc.eco, tc.oidc)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s oidc=%v: err = %v, want error %v", tc.eco, tc.oidc, err, tc.wantErr)
+		}
+		if user != "" {
+			t.Errorf("%s oidc=%v: user = %q, want empty for an unresolved reference", tc.eco, tc.oidc, user)
+		}
+	}
+}
+
 // TestPublishReportsEachTagOnce pins that the tagging phase iterates distinct
 // tags, not packages. A `tagTemplate` like "v${version}" renders one tag for
 // every package in the repo, and reporting it per package printed a repo's
