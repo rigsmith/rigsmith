@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/rigsmith/rigsmith/core/gitexec"
 )
 
 // Repo is a git working tree at Dir.
@@ -27,6 +29,9 @@ type Repo struct {
 
 // Open returns a Repo if dir is inside a git working tree.
 func Open(ctx context.Context, dir string) (*Repo, error) {
+	if cachedDiscovery(dir) != nil {
+		return &Repo{Dir: dir}, nil
+	}
 	if _, err := runGit(ctx, dir, "rev-parse", "--git-dir"); err != nil {
 		return nil, fmt.Errorf("gitrepo: %s is not a git repo: %w", dir, err)
 	}
@@ -614,7 +619,7 @@ func dirSize(path string) (int64, error) {
 // e.g. `merge-base --is-ancestor` exits 1 for "no". A failure to even run git
 // (binary missing, etc.) returns a negative code and the error.
 func gitExitCode(ctx context.Context, dir string, args ...string) (int, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = dir
 	cmd.Stdout = nil
 	cmd.Stderr = nil
@@ -645,13 +650,13 @@ func runGitStdin(ctx context.Context, dir, stdin string, env []string, args ...s
 // call, say — the error stays the one the caller asked for: "git fetch origin
 // main", not the refspec behind it. It ends up in journals and messages.
 func runGitShown(ctx context.Context, dir, stdin string, env []string, shown []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = dir
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
+		gitexec.SetEnv(cmd, append(os.Environ(), env...))
 	}
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
@@ -816,7 +821,7 @@ func (r *Repo) TopLevelNames(ctx context.Context, rev string) ([]string, error) 
 // without a checkout.
 func (r *Repo) ArchiveTar(ctx context.Context, rev string, paths []string) ([]byte, error) {
 	args := append([]string{"archive", "--format=tar", rev, "--"}, paths...)
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := gitexec.CommandContext(ctx, args...)
 	cmd.Dir = r.Dir
 	var errb strings.Builder
 	cmd.Stderr = &errb

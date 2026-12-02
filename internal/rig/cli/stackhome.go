@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/core/gitrepo"
 	"github.com/rigsmith/rigsmith/internal/agentrig/ghrepo"
 	"github.com/spf13/cobra"
@@ -51,7 +52,7 @@ func stackSeedReference(s string) (remote, ref string, err error) {
 			if strings.HasPrefix(ref, "-") {
 				return "", "", fmt.Errorf("invalid seed ref")
 			}
-			if err := exec.Command("git", "check-ref-format", "refs/heads/"+ref).Run(); err != nil {
+			if err := gitexec.Command("check-ref-format", "refs/heads/"+ref).Run(); err != nil {
 				return "", "", fmt.Errorf("invalid seed ref")
 			}
 		}
@@ -61,7 +62,7 @@ func stackSeedReference(s string) (remote, ref string, err error) {
 }
 
 func stackHomeGit(ctx context.Context, dir string, args ...string) (string, error) {
-	c := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	c := gitexec.CommandContext(ctx, append([]string{"-C", dir}, args...)...)
 	b, err := c.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", args[0], err, stackSafeHomeOutput(strings.TrimSpace(string(b))))
@@ -80,8 +81,16 @@ func stackSafeHomeOutput(s string) string {
 }
 
 func stackHomeConfig(ctx context.Context, dir, key string) string {
-	s, _ := stackHomeGit(ctx, dir, "config", "--local", "--get", "rig.stackHome"+key)
-	return s
+	return stackLocalConfig(ctx, dir, "rig.stackHome"+key)
+}
+
+// stackLocalConfig is a key's value in dir's own git config, "" when unset.
+func stackLocalConfig(ctx context.Context, dir, key string) string {
+	s, err := gitrepo.LocalConfig(ctx, dir, key)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(s)
 }
 
 // Every reachable commit is checked, not merely the tip: deleted member trees
@@ -166,7 +175,7 @@ func stackConfigureHomeState(ctx context.Context, dir, remote, branch, base stri
 			return err
 		}
 	}
-	origin, _ := stackHomeGit(ctx, dir, "config", "--local", "--get", "remote.origin.url")
+	origin := stackLocalConfig(ctx, dir, "remote.origin.url")
 	if origin != "" && stackSameHomeRepo(origin, remote) {
 		_, err := stackHomeGit(ctx, dir, "remote", "set-url", "--push", "origin", "disabled://fused-stackspace")
 		return err

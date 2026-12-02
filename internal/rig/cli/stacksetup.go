@@ -112,7 +112,7 @@ func newStackSetupCmd() *cobra.Command {
 			}
 			// Remember the unfused seed before init adds member ancestors.
 			if len(args) == 1 && stackHomeConfig(ctx, root, "URL") == "" {
-				remote, _ := stackHomeGit(ctx, root, "config", "--local", "--get", "remote.origin.url")
+				remote := stackLocalConfig(ctx, root, "remote.origin.url")
 				if remote != "" {
 					if err := stackCheckHome(ctx, root, m); err != nil {
 						return err

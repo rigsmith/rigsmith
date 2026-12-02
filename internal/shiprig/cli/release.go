@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -17,6 +16,7 @@ import (
 	"github.com/rigsmith/rigsmith/core/cfgfind"
 	"github.com/rigsmith/rigsmith/core/config"
 	"github.com/rigsmith/rigsmith/core/envstack"
+	"github.com/rigsmith/rigsmith/core/gitexec"
 	"github.com/rigsmith/rigsmith/core/gitutil"
 	"github.com/rigsmith/rigsmith/core/plugin"
 	"github.com/rigsmith/rigsmith/core/secrets"
@@ -1091,9 +1091,9 @@ func (ttyPrompter) Confirm(message string) bool {
 // tokens as the rest of the pipeline.
 func execForgeRunner(cmd *cobra.Command, env []string) forge.Runner {
 	return func(dir, name string, args ...string) (string, error) {
-		c := exec.CommandContext(cmd.Context(), name, args...)
+		c := gitexec.Program(cmd.Context(), name, args...)
 		c.Dir = dir
-		c.Env = env // nil inherits the current process environment
+		gitexec.SetEnv(c, env) // nil inherits the current process environment
 		out, err := c.CombinedOutput()
 		return string(out), err
 	}

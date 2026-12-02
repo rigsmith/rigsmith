@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rigsmith/rigsmith/core/gitrepo"
 )
 
 func stackReleaseExcludedDir(name string) bool {
@@ -34,7 +36,7 @@ func stackReleaseWalkFiles(root string, visit func(string) error) error {
 		return fmt.Errorf("release root is not a regular directory: %s", root)
 	}
 	ctx := context.Background()
-	_, gitErr := stackCIGit(ctx, root, "rev-parse", "--show-toplevel")
+	_, gitErr := (&gitrepo.Repo{Dir: root}).Toplevel(ctx)
 	var paths []string
 	if gitErr == nil {
 		listed, err := stackCIGit(ctx, root, "--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ".")

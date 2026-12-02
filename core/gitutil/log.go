@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/rigsmith/rigsmith/core/gitexec"
 )
 
 // Commit is a single commit read from the log, with the files it touched. It is
@@ -120,7 +121,7 @@ func IsShallow(ctx context.Context, dir string) bool {
 // git call. The parents are the commits' own, not the ones a path-limited
 // log rewrites them to.
 func Parents(ctx context.Context, dir string, shas []string) (map[string][]string, error) {
-	cmd := exec.CommandContext(ctx, "git", "rev-list", "--no-walk", "--parents", "--stdin")
+	cmd := gitexec.CommandContext(ctx, "rev-list", "--no-walk", "--parents", "--stdin")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(strings.Join(shas, "\n") + "\n")
 	out, err := cmd.Output()
@@ -151,7 +152,7 @@ func FileAtRevs(ctx context.Context, dir string, revs []string, relPath string) 
 		// don't both read as "missing".
 		in.WriteString(rev + "^{commit}\n" + rev + ":" + path + "\n")
 	}
-	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch")
+	cmd := gitexec.CommandContext(ctx, "cat-file", "--batch")
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(in.String())
 	out, err := cmd.Output()

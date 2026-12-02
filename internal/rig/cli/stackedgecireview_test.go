@@ -28,21 +28,8 @@ func (f *edgeCITestFixture) editSeed(t *testing.T, edit func(*stackManifest)) {
 func (f *edgeCITestFixture) addSibling(t *testing.T, files map[string]string, prefix string) string {
 	t.Helper()
 	f.g.seed(t, "acme/app", "app")
-	work := t.TempDir()
-	mustGitStack(t, work, "clone", "-q", f.g.path("acme/app"), work)
-	for path, body := range files {
-		path = filepath.Join(work, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustGitStack(t, work, "add", ".")
-	mustGitStack(t, work, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "sibling projects")
-	mustGitStack(t, work, "push", "-q", "origin", "HEAD")
-	sha := strings.TrimSpace(mustGitStack(t, work, "rev-parse", "HEAD"))
+	f.g.importFiles(t, "acme/app", files, "sibling projects", true)
+	sha := strings.TrimSpace(mustGitStack(t, f.g.path("acme/app"), "rev-parse", "main"))
 	f.editSeed(t, func(m *stackManifest) {
 		m.Repos["app"] = &stackRepo{Upstream: f.g.spec("acme/app"), Fork: f.g.spec("acme/app"), PublishPrefix: prefix}
 		m.LastSync["app"] = sha

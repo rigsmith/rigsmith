@@ -413,6 +413,9 @@ func TestGitrepoWsAdditions(t *testing.T) {
 
 func mustGitStack(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	if out, ok := gitInProcess(t, dir, args); ok {
+		return out
+	}
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
