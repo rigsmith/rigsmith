@@ -2,9 +2,12 @@ package cli
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -144,13 +147,7 @@ func initFromTemplate(t *testing.T, dir string, args []string) (string, bool) {
 		}
 	}
 
-	// What git init makes also depends on the configuration it reads (the
-	// default branch, a template directory), which some tests point elsewhere.
-	key := append([]string(nil), options...)
-	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_TEMPLATE_DIR", "GIT_DEFAULT_HASH"} {
-		key = append(key, name+"="+os.Getenv(name))
-	}
-	root, tmpl := initTemplates.get(strings.Join(key, "\x00")).copy(t, func(t *testing.T, root string) initTemplate {
+	root, tmpl := initTemplates.get(initTemplateKey(options)).copy(t, func(t *testing.T, root string) initTemplate {
 		repo := filepath.Join(root, "repo")
 		cmd := exec.Command("git", append(append([]string{"init"}, options...), repo)...)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -171,6 +168,50 @@ func initFromTemplate(t *testing.T, dir string, args []string) (string, bool) {
 		return "", true
 	}
 	return "Initialized empty Git repository in " + filepath.ToSlash(gitDir) + "/\n", true
+}
+
+// initTemplateKey names what a `git init` with options makes: besides the
+// options, the configuration it reads (the default branch, a template
+// directory), which some tests point elsewhere. That is HOME, XDG_CONFIG_HOME
+// and every GIT_ variable (GIT_CONFIG_GLOBAL, GIT_CONFIG_COUNT with its
+// KEY_n/VALUE_n pairs, GIT_CONFIG_PARAMETERS, ...), and a hash of each
+// configuration file it reads, which a test can rewrite at the same path.
+func initTemplateKey(options []string) string {
+	key := append([]string(nil), options...)
+	home, xdg := os.Getenv("HOME"), os.Getenv("XDG_CONFIG_HOME")
+	key = append(key, "HOME="+home, "XDG_CONFIG_HOME="+xdg)
+	var vars []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GIT_") {
+			vars = append(vars, kv)
+		}
+	}
+	sort.Strings(vars)
+	key = append(key, vars...)
+
+	files := []string{os.Getenv("GIT_CONFIG_SYSTEM")}
+	if global := os.Getenv("GIT_CONFIG_GLOBAL"); global != "" {
+		files = append(files, global)
+	} else {
+		if xdg == "" && home != "" {
+			xdg = filepath.Join(home, ".config")
+		}
+		if home != "" {
+			files = append(files, filepath.Join(home, ".gitconfig"))
+		}
+		if xdg != "" {
+			files = append(files, filepath.Join(xdg, "git", "config"))
+		}
+	}
+	for _, file := range files {
+		if file == "" {
+			continue
+		}
+		data, _ := os.ReadFile(file) // a missing file counts as empty
+		sum := sha256.Sum256(data)
+		key = append(key, file+"="+hex.EncodeToString(sum[:]))
+	}
+	return strings.Join(key, "\x00")
 }
 
 func TestGitInProcessMatchesGit(t *testing.T) {
@@ -252,6 +293,42 @@ func TestGitInProcessMatchesGit(t *testing.T) {
 			}
 			if head := strings.TrimSpace(mustGitStack(t, dir, "symbolic-ref", "HEAD")); head != "refs/heads/"+branch {
 				t.Fatalf("HEAD = %s, want refs/heads/%s", head, branch)
+			}
+		}
+	})
+	// initHeads inits with options in process and with real git, under the
+	// environment as it stands, and returns both repos' HEAD.
+	initHeads := func(t *testing.T, options ...string) (copied, made string) {
+		t.Helper()
+		dir := t.TempDir()
+		if _, ok := gitInProcess(t, dir, append([]string{"init"}, options...)); !ok {
+			t.Fatalf("init %v not handled", options)
+		}
+		byGit := t.TempDir()
+		if out, err := exec.Command("git", append(append([]string{"init"}, options...), byGit)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		return strings.TrimSpace(mustGitStack(t, dir, "symbolic-ref", "HEAD")), strings.TrimSpace(mustGitStack(t, byGit, "symbolic-ref", "HEAD"))
+	}
+	t.Run("a copied init follows init.defaultBranch set through GIT_CONFIG_COUNT", func(t *testing.T) {
+		for _, branch := range []string{"count-one", "count-two"} {
+			t.Setenv("GIT_CONFIG_COUNT", "1")
+			t.Setenv("GIT_CONFIG_KEY_0", "init.defaultBranch")
+			t.Setenv("GIT_CONFIG_VALUE_0", branch)
+			if copied, made := initHeads(t, "-q"); copied != made || made != "refs/heads/"+branch {
+				t.Fatalf("copied HEAD %s, git init HEAD %s, want refs/heads/%s", copied, made, branch)
+			}
+		}
+	})
+	t.Run("a copied init follows a GIT_CONFIG_GLOBAL file rewritten at the same path", func(t *testing.T) {
+		config := filepath.Join(t.TempDir(), "gitconfig")
+		t.Setenv("GIT_CONFIG_GLOBAL", config)
+		for _, branch := range []string{"same-path-one", "same-path-two"} {
+			if err := os.WriteFile(config, []byte("[init]\n\tdefaultBranch = "+branch+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if copied, made := initHeads(t, "-q"); copied != made || made != "refs/heads/"+branch {
+				t.Fatalf("copied HEAD %s, git init HEAD %s, want refs/heads/%s", copied, made, branch)
 			}
 		}
 	})
