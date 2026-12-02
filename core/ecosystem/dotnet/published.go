@@ -93,7 +93,7 @@ const nugetOrgBase = "https://api.nuget.org/v3-flatcontainer/"
 // given by its NuGet.config name can't be resolved from here.
 func packageBaseAddress(ctx context.Context, source string, creds *feedCreds) (string, error) {
 	switch {
-	case source == "" || strings.EqualFold(source, "nuget") || strings.EqualFold(source, "nuget.org"):
+	case source == "" || strings.EqualFold(source, "nuget") || strings.EqualFold(source, "nuget.org") || strings.EqualFold(source, DefaultSource):
 		return nugetOrgBase, nil
 	case !strings.HasPrefix(source, "http"):
 		return "", fmt.Errorf("can't look up versions on the named source %q: give its v3 service index URL as the package source", source)

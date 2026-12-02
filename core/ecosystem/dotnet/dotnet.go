@@ -300,15 +300,24 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 
 	source := req.PackageSource
 	if source == "" {
-		source = "nuget"
+		source = DefaultSource
 	}
 
-	// Dry-run reports only (no pack), so `--dry-run` needs no toolchain — uniform
-	// with the other adapters.
+	// Dry-run packs nothing and pushes nothing, so `--dry-run` needs no
+	// toolchain — uniform with the other adapters. It names the push command it
+	// would run, source included: a source that doesn't resolve shows here,
+	// before a real release fails on it.
 	if req.DryRun {
+		nupkg := req.ArtifactPath
+		verb := "push"
+		if nupkg == "" {
+			nupkg = req.Package.Name + "." + req.Package.Version + ".nupkg"
+			verb = "pack+push"
+		}
 		return plugin.PublishResponse{
 			Published: false,
-			Message:   fmt.Sprintf("dry-run: would pack+push %s@%s to %s", req.Package.Name, req.Package.Version, source),
+			Message: fmt.Sprintf("dry-run: would %s %s@%s to %s: dotnet %s",
+				verb, req.Package.Name, req.Package.Version, source, strings.Join(pushArgs(nupkg, source), " ")),
 		}, nil
 	}
 
@@ -340,7 +349,7 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 		return plugin.PublishResponse{}, fmt.Errorf("dotnet nuget push: %w", err)
 	}
 
-	args := []string{"nuget", "push", nupkg, "--source", source, "--skip-duplicate", "--force-english-output"}
+	args := pushArgs(nupkg, source)
 	if key != "" {
 		args = append(args, "--api-key", key)
 	}
@@ -361,6 +370,18 @@ func (a *Adapter) Publish(ctx context.Context, req plugin.PublishRequest) (plugi
 		Published: true,
 		Message:   fmt.Sprintf("pushed %s@%s to %s", req.Package.Name, req.Package.Version, source) + authNote,
 	}, nil
+}
+
+// DefaultSource is where a package is pushed when no packageSource is
+// configured: nuget.org's v3 service index, by URL. A source name ("nuget",
+// "nuget.org") resolves only on a machine whose NuGet.config registers it under
+// that name, and a CI runner often doesn't.
+const DefaultSource = "https://api.nuget.org/v3/index.json"
+
+// pushArgs is the `dotnet nuget push` command line for a package, less the API
+// key, which Publish appends when it has one.
+func pushArgs(nupkg, source string) []string {
+	return []string{"nuget", "push", nupkg, "--source", source, "--skip-duplicate", "--force-english-output"}
 }
 
 // pushedDuplicate reports whether `dotnet nuget push --skip-duplicate` found the

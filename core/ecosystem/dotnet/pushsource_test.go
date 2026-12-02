@@ -1,0 +1,99 @@
+package dotnet
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/rigsmith/rigsmith/core/plugin"
+)
+
+// pushTo publishes a packed Acme.Lib to source and returns the response and
+// the `dotnet` arguments the push ran with (nil when nothing ran).
+func pushTo(t *testing.T, source string, dryRun bool) (plugin.PublishResponse, []string) {
+	t.Helper()
+	t.Setenv("NUGET_API_KEY", "")
+	wasPush := pushRunner
+	t.Cleanup(func() { pushRunner = wasPush })
+	var args []string
+	pushRunner = func(_ context.Context, _ string, _ string, a ...string) (string, string, error) {
+		args = a
+		return pushOutputPushed, "", nil
+	}
+	resp, err := (&Adapter{}).Publish(context.Background(), plugin.PublishRequest{
+		RepoRoot:      "/repo",
+		Package:       plugin.Package{Name: "Acme.Lib", Version: "1.2.0", ManifestPath: "src/Acme.Lib/Acme.Lib.csproj"},
+		ArtifactPath:  "/pack/packages/Acme.Lib.1.2.0.nupkg",
+		PackageSource: source,
+		DryRun:        dryRun,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, args
+}
+
+// sourceArg is the value after --source in a push's arguments.
+func sourceArg(args []string) string {
+	if i := slices.Index(args, "--source"); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
+}
+
+// With no packageSource, the push goes to nuget.org by URL. It used to go to
+// the source named "nuget", which a GitHub runner doesn't have (setup-dotnet
+// registers "nuget.org"), and the release failed with "source 'nuget' is invalid".
+func TestPublishDefaultsToTheNuGetOrgV3URL(t *testing.T) {
+	_, args := pushTo(t, "", false)
+	if got := sourceArg(args); got != "https://api.nuget.org/v3/index.json" {
+		t.Errorf("push --source = %q, want nuget.org's v3 index URL (args %v)", got, args)
+	}
+}
+
+// A configured packageSource, URL or NuGet.config name, is pushed to as given.
+func TestPublishPushesToAnExplicitPackageSource(t *testing.T) {
+	for _, source := range []string{"https://feed.example/v3/index.json", "nuget", "github"} {
+		_, args := pushTo(t, source, false)
+		if got := sourceArg(args); got != source {
+			t.Errorf("packageSource %q: push --source = %q (args %v)", source, got, args)
+		}
+	}
+}
+
+// A dry run runs nothing, but names the exact push it would run, source
+// included, so a source that won't resolve shows before a real release.
+func TestPublishDryRunNamesThePushCommandAndSource(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"", "https://api.nuget.org/v3/index.json"},
+		{"github", "github"},
+	} {
+		resp, args := pushTo(t, tc.source, true)
+		if args != nil {
+			t.Fatalf("dry run ran dotnet %v", args)
+		}
+		if resp.Published {
+			t.Errorf("dry run reported Published")
+		}
+		want := "dotnet nuget push /pack/packages/Acme.Lib.1.2.0.nupkg --source " + tc.want + " --skip-duplicate --force-english-output"
+		if !strings.Contains(resp.Message, want) {
+			t.Errorf("packageSource %q: dry-run message = %q, want it to contain %q", tc.source, resp.Message, want)
+		}
+	}
+}
+
+// Without a packed .nupkg, a dry run names the one Publish would pack.
+func TestPublishDryRunWithoutAnArtifactNamesThePackedNupkg(t *testing.T) {
+	resp, err := (&Adapter{}).Publish(context.Background(), plugin.PublishRequest{
+		RepoRoot: "/repo",
+		Package:  plugin.Package{Name: "Acme.Lib", Version: "1.2.0", ManifestPath: "src/Acme.Lib/Acme.Lib.csproj"},
+		DryRun:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.Message, "would pack+push") || !strings.Contains(resp.Message, "dotnet nuget push Acme.Lib.1.2.0.nupkg --source https://api.nuget.org/v3/index.json") {
+		t.Errorf("dry-run message = %q, want pack+push and the push command", resp.Message)
+	}
+}
