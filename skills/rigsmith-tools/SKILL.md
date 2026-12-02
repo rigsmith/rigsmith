@@ -7,7 +7,7 @@ description: >
   config across machines + worktree/PR guard), codexrig (Codex CLI config sync +
   several logins side by side), and brewrig (Homebrew packages and versions across machines). Invoke whenever the work involves
   building/testing/running/formatting a project, managing changesets or changelogs,
-  cutting or publishing a release, creating worktrees/branches, syncing Claude Code or Codex CLI
+  cutting or publishing a release, setting up npm/crates.io/NuGet trusted publishing (OIDC, NUGET_USER) or a release workflow, creating worktrees/branches, syncing Claude Code or Codex CLI
   setup, reviewing scoped Codex hook trust, switching or running a different Codex login, keeping two Macs' Homebrew
   packages or versions in sync, finding or reopening a past Claude Code or Codex session, or working across several
   forked repos fused into one history (`rig stack`), publishing a manifest home, safely refreshing trackBranch after a pull, preparing and publishing edge builds through separate credential-free build and trusted publish jobs under republished NuGet ids, and checking edge retirement, switching consumers from republished/edge package ids back to the original public ids,
@@ -582,6 +582,36 @@ secret fails the release. shiprig prints where each credential came from
 (`vars.key ← Doppler owlwatch/release (FEEDZ_API_KEY)`), never the value. In CI a
 `doppler:NAME` reference reads `NAME` from the step's environment, which the
 generated fetch step supplies.
+
+**Publishing to registries.** Prefer OIDC trusted publishing in CI: no stored
+token, and shiprig uses it whenever the job has an OIDC context (GitHub's
+`id-token: write`) and no `auth` ref is set (`oidc: "off"` in the ecosystem
+block forces a token). Register the workflow once per registry — npm:
+`npm trust github <pkg> --file <workflow>.yml --repo <owner>/<repo>
+--allow-publish` (npm 11.5.1+); crates.io: crate → Settings → Trusted
+Publishing; NuGet.org: account → Trusted Publishing, a policy that must name
+the repository and the workflow FILE that publishes. NuGet's exchange is keyed
+to the policy creator's username: `dotnet.user` (a name or `env:NAME`), else
+the `NUGET_USER` env var. So the shortest NuGet workflow is just:
+
+```yaml
+permissions: { contents: write, id-token: write }
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-dotnet@v4
+  - run: shiprig publish --yes
+    env: { NUGET_USER: "${{ secrets.NUGET_USER }}" }   # no NuGet/login step, no dotnet.auth
+```
+
+With no `dotnet.packageSource` NuGet pushes go to
+`https://api.nuget.org/v3/index.json`. Only projects that pack are released:
+`<IsPackable>false</IsPackable>` (in the csproj or an inherited
+`Directory.Build.props`) keeps a project out, and so does a test project
+referencing `Microsoft.NET.Test.Sdk` that doesn't set it. Before a real
+release, check with `shiprig publish-plan` (what would ship, and what the
+registry already has) or `shiprig publish --dry-run`, which prints the exact
+`dotnet nuget push` per package with any source password masked. Full matrix:
+`docs/PUBLISH-AUTH-GUIDE.md`.
 
 **Velopack macOS signing (velopack.json `macos`).** Signing happens inside `vpk
 pack` at build time, not in the `sign` step. `signIdentity` and `notaryProfile`

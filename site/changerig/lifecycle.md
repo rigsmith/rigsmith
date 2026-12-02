@@ -387,8 +387,11 @@ break that assumption:
   while a conditional `false` is ignored. A MinVer reference counts whether it
   is a `PackageReference` in the project or a `GlobalPackageReference` in the
   nearest `Directory.Packages.props` (an outer one is read only where the
-  nearer file imports it, as restore does). Commented-out elements are ignored
-  throughout;
+  nearer file imports it, as restore does). The same reading keeps out a
+  project that does carry a version — one inherited from a shared
+  `Directory.Build.props`, say: an effective `IsPackable` of false, or a test
+  project referencing `Microsoft.NET.Test.Sdk` that doesn't set it, is not a
+  package. Commented-out elements are ignored throughout;
 - one whose manifest is **not this repository's to write** — a member of a
   [stackspace](/rig/stack), whose directory leaves in pull requests to its
   upstream, where a stamped version would be a bump nobody asked for.

@@ -77,6 +77,22 @@ func TestResolve_EmptyRefToken(t *testing.T) {
 	}
 }
 
+// ResolveEnvValue reads env:NAME as an auth ref does (trimmed), fails when NAME
+// is unset or empty, and passes anything else through as the value itself.
+func TestResolveEnvValue(t *testing.T) {
+	t.Setenv("SHIPRIG_TEST_VALUE", "  acme  ")
+	if got, err := ResolveEnvValue("env:SHIPRIG_TEST_VALUE"); err != nil || got != "acme" {
+		t.Errorf("env ref = %q, %v; want %q", got, err, "acme")
+	}
+	if got, err := ResolveEnvValue("acme"); err != nil || got != "acme" {
+		t.Errorf("plain value = %q, %v; want it unchanged", got, err)
+	}
+	_, err := ResolveEnvValue("env:SHIPRIG_DEFINITELY_UNSET")
+	if err == nil || !strings.Contains(err.Error(), "SHIPRIG_DEFINITELY_UNSET is unset or empty") {
+		t.Errorf("unset variable: err = %v, want one naming the variable", err)
+	}
+}
+
 func TestResolve_RegistersWithMasker(t *testing.T) {
 	t.Setenv("SHIPRIG_SECRET", "s3cr3t-value")
 	r := NewRedactor()

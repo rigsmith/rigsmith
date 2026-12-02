@@ -56,10 +56,41 @@ func TestExchangeNugetKey_Rejected(t *testing.T) {
 }
 
 func TestNugetOIDCKey_RequiresUser(t *testing.T) {
+	t.Setenv("NUGET_USER", "  ")
 	if _, err := nugetOIDCKey(context.Background(), "  "); err == nil {
 		t.Fatal("want error when username is empty")
-	} else if !strings.Contains(err.Error(), "dotnet.user") {
-		t.Errorf("error should mention dotnet.user: %v", err)
+	} else if !strings.Contains(err.Error(), "dotnet.user") || !strings.Contains(err.Error(), "NUGET_USER") {
+		t.Errorf("error should name both dotnet.user and NUGET_USER: %v", err)
+	}
+}
+
+// With no `dotnet.user`, NUGET_USER names the account, so trusted publishing
+// needs no config at all; a configured user still wins over it.
+func TestNugetOIDCKey_FallsBackToNugetUser(t *testing.T) {
+	var gotUser string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/idtoken":
+			_, _ = io.WriteString(w, `{"value":"jwt"}`)
+		case "/api/v2/token":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotUser = body["username"]
+			_, _ = io.WriteString(w, `{"apiKey":"key"}`)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", srv.URL+"/idtoken?x=1")
+	t.Setenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "req")
+	t.Setenv("NUGET_USER", "  acme-bot  ")
+	for _, tc := range []struct{ user, want string }{{"", "acme-bot"}, {"acme", "acme"}} {
+		gotUser = ""
+		if _, err := nugetOIDCKeyAt(context.Background(), srv.URL+"/api/v2/token", tc.user); err != nil {
+			t.Fatalf("user %q: %v", tc.user, err)
+		}
+		if gotUser != tc.want {
+			t.Errorf("user %q: exchanged as %q, want %q", tc.user, gotUser, tc.want)
+		}
 	}
 }
 

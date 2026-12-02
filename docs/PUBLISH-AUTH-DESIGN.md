@@ -333,8 +333,8 @@ error under `always`.
      `CARGO_REGISTRY_TOKEN`; the token is `DELETE`-revoked after publish.
    - ✅ **NuGet.org** — PR #90. Exchange the OIDC token (audience
      `https://www.nuget.org`, body `{username, tokenType:"ApiKey"}`) for a ~1h
-     key; `dotnet nuget push --api-key`. Requires `dotnet.user` (NuGet keys the
-     exchange to the policy creator). nuget.org only (no private feeds).
+     key; `dotnet nuget push --api-key`. Requires `dotnet.user`, else `NUGET_USER`
+     (NuGet keys the exchange to the policy creator). nuget.org only (no private feeds).
    Both httptest-covered, not live-verified. *Merge note:* #89 and #90 each touch
    the one-line `ecoSupportsOIDC` — whichever lands second needs a trivial rebase
    of that line.

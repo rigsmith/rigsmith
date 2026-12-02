@@ -274,6 +274,190 @@ func TestDiscoverPackableFromConditionalPropsAndGlobalMinVer(t *testing.T) {
 	}
 }
 
+// A version in the tree does not make a project a package. With the version
+// in a shared Directory.Build.props, every project under it inherits a
+// number — the tests and samples beside the two libraries too. IsPackable false keeps one out, inline or from a props file
+// it inherits, and so does a test project left at the SDK's default; one that
+// says true again is still a package. Asked for identity rather than release
+// readiness, discovery lists them all, as before.
+func TestDiscoverDropsVersionedProjectsThatNeverPack(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "dotnet", "Directory.Build.props"), `<Project>
+  <PropertyGroup>
+    <Version>1.4.0</Version>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "dotnet", "src", "Acme.Core", "Acme.Core.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "dotnet", "src", "Acme.Web", "Acme.Web.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "dotnet", "src", "Acme.Tests", "Acme.Tests.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "dotnet", "samples", "Directory.Build.props"), `<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "dotnet", "samples", "Acme.Sample", "Acme.Sample.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "dotnet", "src", "Acme.SdkTests", "Acme.SdkTests.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+  </ItemGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "dotnet", "src", "Acme.Testing", "Acme.Testing.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+  </ItemGroup>
+</Project>`)
+
+	names := func(req plugin.DiscoverRequest) []string {
+		t.Helper()
+		resp, err := New().Discover(context.Background(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, p := range resp.Packages {
+			got = append(got, p.Name)
+		}
+		slices.Sort(got)
+		return got
+	}
+
+	got := names(plugin.DiscoverRequest{RepoRoot: root, SourcePath: "dotnet"})
+	if want := []string{"Acme.Core", "Acme.Testing", "Acme.Web"}; !slices.Equal(got, want) {
+		t.Errorf("released packages = %v, want %v", got, want)
+	}
+	got = names(plugin.DiscoverRequest{RepoRoot: root, SourcePath: "dotnet", IncludeUnversioned: true})
+	if want := []string{"Acme.Core", "Acme.Sample", "Acme.SdkTests", "Acme.Testing", "Acme.Tests", "Acme.Web"}; !slices.Equal(got, want) {
+		t.Errorf("identity discovery = %v, want %v", got, want)
+	}
+}
+
+// A Microsoft.NET.Test.Sdk reference counts only unconditionally. Under a
+// Condition, on the reference itself or on its ItemGroup, it decides nothing,
+// and a versioned library stays in discovery as it did before the test-SDK
+// rule; unconditional, it still keeps a project out.
+func TestDiscoverIgnoresConditionalTestSdkReferences(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "src", "OnItem", "OnItem.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" Condition="false" />
+  </ItemGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "src", "OnGroup", "OnGroup.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup Condition="false">
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+  </ItemGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "src", "AfterGroup", "AfterGroup.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup Condition="false">
+    <None Include="x" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+  </ItemGroup>
+</Project>`)
+
+	resp, err := New().Discover(context.Background(), plugin.DiscoverRequest{RepoRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range resp.Packages {
+		got = append(got, p.Name)
+	}
+	slices.Sort(got)
+	if want := []string{"OnGroup", "OnItem"}; !slices.Equal(got, want) {
+		t.Errorf("packages = %v, want %v", got, want)
+	}
+}
+
+// MSBuild imports only the nearest Directory.Build.props, so an outer one that
+// says IsPackable false reaches a project only through a nearer file that
+// imports it. Shadowed, it keeps no one out: a versioned project under a nearer
+// props file without the import stays in discovery, and so does an unversioned
+// one with a PackageId. Imported — by GetPathOfFileAbove or by a path naming
+// the file — the outer false applies again.
+func TestDiscoverReadsOnlyTheImportedDirectoryBuildProps(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "Directory.Build.props"), `<Project>
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "shadowed", "Directory.Build.props"), `<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "shadowed", "Versioned", "Versioned.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "shadowed", "Unversioned", "Unversioned.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Acme.Unversioned</PackageId>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "above", "Directory.Build.props"), `<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+</Project>`)
+	writeFile(t, filepath.Join(root, "above", "Imported", "Imported.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>`)
+	writeFile(t, filepath.Join(root, "path", "Directory.Build.props"), `<Project>
+  <Import Project="..\Directory.Build.props" />
+</Project>`)
+	writeFile(t, filepath.Join(root, "path", "ImportedByPath", "ImportedByPath.csproj"), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+</Project>`)
+
+	resp, err := New().Discover(context.Background(), plugin.DiscoverRequest{RepoRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range resp.Packages {
+		got = append(got, p.Name)
+	}
+	slices.Sort(got)
+	if want := []string{"Acme.Unversioned", "Versioned"}; !slices.Equal(got, want) {
+		t.Errorf("packages = %v, want %v", got, want)
+	}
+}
+
 // packable's IsPackable rule: every IsPackable inside a PropertyGroup is read,
 // in import order (ancestor props, then the csproj); the last assignment that
 // APPLIES wins, a condition that cannot be read is tolerated as a true, and one
@@ -332,6 +516,10 @@ func TestPackableReadsEveryIsPackable(t *testing.T) {
 </Project>`, `<Project>
   <PropertyGroup><IsPackable>false</IsPackable></PropertyGroup>
 </Project>`, true},
+		{"test project left at the SDK default, with PackageId", "", `<Project>
+  <PropertyGroup><PackageId>X</PackageId></PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" /></ItemGroup>
+</Project>`, false},
 		{"false only, with PackageId", "", `<Project>
   <PropertyGroup><IsPackable>false</IsPackable><PackageId>X</PackageId></PropertyGroup>
 </Project>`, false},

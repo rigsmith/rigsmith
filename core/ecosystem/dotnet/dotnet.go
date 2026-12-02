@@ -56,6 +56,11 @@ var (
 	// project that never packs carries them quite legitimately.
 	packageMetadataRe = regexp.MustCompile(`<Package(?:ProjectUrl|LicenseExpression|LicenseFile|LicenseUrl|Icon|IconUrl|ReadmeFile|Tags|ReleaseNotes|Description|RequireLicenseAcceptance)\s*>` +
 		`|\bPack\s*=\s*"[Tt]rue"`)
+	// Microsoft.NET.Test.Sdk marks a project as a test project (IsTestProject),
+	// and NuGet's pack targets default a test project's IsPackable to false.
+	// Read from the csproj only, where `dotnet new` and every test template
+	// put it, and only where it is unconditional: see unconditionalTestSdk.
+	testSdkRe = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"Microsoft\.NET\.Test\.Sdk"`)
 	// A project whose version is MinVer's to compute says so in one of two
 	// ways: the package reference — a PackageReference in the project, or a
 	// GlobalPackageReference in a Directory.Packages.props under Central
@@ -65,6 +70,7 @@ var (
 	projectRefRe     = regexp.MustCompile(`<ProjectReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
 	packageRefRe     = regexp.MustCompile(`<PackageReference[^>]*\bInclude\s*=\s*"([^"]*)"`)
 	propertyGroupRe  = regexp.MustCompile(`<PropertyGroup[^>]*>`)
+	itemGroupRe      = regexp.MustCompile(`<ItemGroup[^>]*>`)
 	conditionAttrRe  = regexp.MustCompile(`\bCondition\s*=`)
 	conditionValueRe = regexp.MustCompile(`(?s)\bCondition\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 	// One MSBuild string predicate on a well-known project property, in the
@@ -79,6 +85,8 @@ var (
 	// other way to write it, GetPathOfFileAbove, resolves into a property first
 	// and is looked for by name; see importsPackagesPropsAbove.
 	packagesImportRe = regexp.MustCompile(`<Import[^>]*\bProject\s*=\s*"[^"]*Directory\.Packages\.props"`)
+	// The same for Directory.Build.props, which walks up the same way.
+	buildPropsImportRe = regexp.MustCompile(`<Import[^>]*\bProject\s*=\s*"[^"]*Directory\.Build\.props"`)
 )
 
 // versionElement records which element holds a project's bumpable number.
@@ -221,6 +229,11 @@ func (a *Adapter) Discover(ctx context.Context, req plugin.DiscoverRequest) (plu
 				return nil
 			}
 			resolved = resolvedVersion{}
+		} else if !req.IncludeUnversioned && neverPacks(path, text) {
+			// A version in the tree is not a package: a test project or sample
+			// under a shared Directory.Build.props inherits the release's number
+			// like everything else, and says IsPackable false to stay out of it.
+			return nil
 		}
 
 		name := packageID(text)
@@ -515,7 +528,7 @@ func (a *Adapter) ReleaseInit(ctx context.Context, req plugin.ReleaseInitRequest
 		return plugin.ReleaseInitResponse{
 			Notes: []string{
 				"publishes to NuGet.org via OIDC trusted publishing — no NUGET_API_KEY needed",
-				"one-time: create a Trusted Publishing policy (nuget.org → account → Trusted Publishing) and set `dotnet.user` to its creator's username",
+				"one-time: create a Trusted Publishing policy (nuget.org → account → Trusted Publishing) and set `dotnet.user`, or the NUGET_USER environment variable, to its creator's username",
 				"CI must grant `id-token: write`",
 				"to use a key instead, set dotnet.oidc=\"off\" and provide NUGET_API_KEY (or dotnet.auth)",
 			},
@@ -671,35 +684,11 @@ func fromText(text, filePath string, shared bool) (resolvedVersion, bool) {
 // stays here, on copies: findInPropertyGroup's offsets are what SetVersion
 // splices the new number in at, and stripping would shift them.
 func packable(csprojPath, csprojText string) bool {
-	props := ancestorPropsFiles(csprojPath) // nearest first
-	var texts []string
-	for i := len(props) - 1; i >= 0; i-- {
-		if content, err := os.ReadFile(props[i]); err == nil {
-			texts = append(texts, stripXMLComments(string(content)))
-		}
+	texts := projectTexts(csprojPath, csprojText)
+	if value, declared := isPackableValue(csprojPath, texts); declared {
+		return value
 	}
-	texts = append(texts, stripXMLComments(csprojText))
-
-	var last *bool
-	conditionalTrue := false
-	for _, text := range texts {
-		for _, a := range isPackableAssignments(text) {
-			applies, undecided := a.decide(csprojPath)
-			if undecided {
-				conditionalTrue = conditionalTrue || a.value
-				continue
-			}
-			if !applies {
-				continue
-			}
-			v := a.value
-			last = &v
-		}
-	}
-	if conditionalTrue || (last != nil && *last) {
-		return true
-	}
-	if last != nil {
+	if unconditionalTestSdk(texts[len(texts)-1]) {
 		return false
 	}
 	for _, text := range texts {
@@ -735,6 +724,100 @@ func packable(csprojPath, csprojText string) bool {
 	return false
 }
 
+// neverPacks reports whether a project says it produces no package: its
+// IsPackable, read as packable reads it, comes out false, or it is a test
+// project left at the SDK's default. It is the opposite of packable only where
+// the project says something — a versioned project that is silent about
+// packing is still a package, as it always was.
+func neverPacks(csprojPath, csprojText string) bool {
+	texts := projectTexts(csprojPath, csprojText)
+	if value, declared := isPackableValue(csprojPath, texts); declared {
+		return !value
+	}
+	return unconditionalTestSdk(texts[len(texts)-1])
+}
+
+// unconditionalTestSdk reports whether a project references
+// Microsoft.NET.Test.Sdk with no Condition on the PackageReference or on its
+// ItemGroup it is in. A conditional reference decides nothing, since
+// conditions are not evaluated here: the project falls through to the other
+// rules, and stays a package if they say so, as it did before this rule. The
+// text must already have had its comments stripped.
+func unconditionalTestSdk(text string) bool {
+	for _, m := range testSdkRe.FindAllStringIndex(text, -1) {
+		tagEnd := strings.IndexByte(text[m[0]:], '>')
+		if tagEnd < 0 {
+			tagEnd = len(text) - m[0]
+		}
+		if conditionAttrRe.MatchString(text[m[0] : m[0]+tagEnd]) {
+			continue
+		}
+		// A PackageReference lives in an ItemGroup, so the last one opened
+		// before it is the one it is in.
+		if open := itemGroupRe.FindAllString(text[:m[0]], -1); len(open) > 0 && conditionAttrRe.MatchString(open[len(open)-1]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// projectTexts is the text of each file a project's properties come from, in
+// import order — outermost Directory.Build.props first, the csproj last — with
+// comments stripped. MSBuild imports only the NEAREST Directory.Build.props; an
+// outer one applies only where the file below it imports it, so the walk goes
+// up only while each file says it does, as it does for Directory.Packages.props.
+func projectTexts(csprojPath, csprojText string) []string {
+	var chain []string // nearest first
+	for _, props := range ancestorPropsFiles(csprojPath) {
+		content, err := os.ReadFile(props)
+		if err != nil {
+			break
+		}
+		text := stripXMLComments(string(content))
+		chain = append(chain, text)
+		if !importsFileAbove(text, propsFileName, buildPropsImportRe) {
+			break
+		}
+	}
+	texts := make([]string, 0, len(chain)+1)
+	for i := len(chain) - 1; i >= 0; i-- {
+		texts = append(texts, chain[i])
+	}
+	return append(texts, stripXMLComments(csprojText))
+}
+
+// isPackableValue is what the IsPackable assignments in texts make of the
+// project, by the rule packable documents: true when the last unconditional
+// assignment is true or any undecidable one is, false when the last
+// unconditional one is false and nothing tolerates it back. declared is false
+// when no assignment applies at all.
+func isPackableValue(csprojPath string, texts []string) (value, declared bool) {
+	var last *bool
+	conditionalTrue := false
+	for _, text := range texts {
+		for _, a := range isPackableAssignments(text) {
+			applies, undecided := a.decide(csprojPath)
+			if undecided {
+				conditionalTrue = conditionalTrue || a.value
+				continue
+			}
+			if !applies {
+				continue
+			}
+			v := a.value
+			last = &v
+		}
+	}
+	if conditionalTrue || (last != nil && *last) {
+		return true, true
+	}
+	if last != nil {
+		return false, true
+	}
+	return false, false
+}
+
 // importsPackagesPropsAbove reports whether a Directory.Packages.props imports
 // the one above it, which is what stops it shadowing an outer file. Detected
 // textually, the way continuesWalkUp does for targets: an <Import> whose
@@ -746,11 +829,19 @@ func packable(csprojPath, csprojText string) bool {
 // and what a hand-written `..\Directory.Packages.props` nearly always is. The
 // text must already have had its comments stripped.
 func importsPackagesPropsAbove(text string) bool {
-	if packagesImportRe.MatchString(text) {
+	return importsFileAbove(text, packagesPropsFileName, packagesImportRe)
+}
+
+// importsFileAbove reports whether text imports the file called name from
+// further up the tree, by the rule importsPackagesPropsAbove documents:
+// importRe (an <Import> naming the file outright) or GetPathOfFileAbove of the
+// file together with an <Import>.
+func importsFileAbove(text, name string, importRe *regexp.Regexp) bool {
+	if importRe.MatchString(text) {
 		return true
 	}
-	if !strings.Contains(text, "GetPathOfFileAbove('Directory.Packages.props'") &&
-		!strings.Contains(text, `GetPathOfFileAbove("Directory.Packages.props"`) {
+	if !strings.Contains(text, "GetPathOfFileAbove('"+name+"'") &&
+		!strings.Contains(text, `GetPathOfFileAbove("`+name+`"`) {
 		return false
 	}
 	return strings.Contains(text, "<Import")
