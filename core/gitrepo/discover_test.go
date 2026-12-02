@@ -195,3 +195,39 @@ func TestLocalConfigWithGitDirSetIsOneGitCall(t *testing.T) {
 		t.Fatalf("%d git processes for one read with GIT_DIR set, want 1:\n%s", n, b)
 	}
 }
+
+func TestLocalConfigOutsideAWorkTreeProbesOnce(t *testing.T) {
+	ctx := context.Background()
+	dir := realDir(t)
+	log := filepath.Join(realDir(t), "trace")
+	t.Setenv("GIT_TRACE2_EVENT", log)
+	for range 3 {
+		if _, err := LocalConfig(ctx, dir, "rig.test"); err == nil {
+			t.Fatal("a key read outside any repository")
+		}
+	}
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One discovery probe, then one git config per read.
+	if n := strings.Count(string(b), `"event":"start"`); n != 4 {
+		t.Fatalf("%d git processes for three reads outside a work tree, want 4", n)
+	}
+}
+
+// The directory as callers hand it in, not resolved: on macOS t.TempDir is
+// under the /var symlink, and on Windows CI under an 8.3 short name
+// (RUNNER~1). git answers with the resolved path; the cache must still hold.
+func TestToplevelIsCachedForAnUnresolvedPath(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q")
+	if _, err := (&Repo{Dir: dir}).Toplevel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	noGit(t)
+	if _, err := (&Repo{Dir: dir}).Toplevel(ctx); err != nil {
+		t.Fatalf("not cached for %s: %v", dir, err)
+	}
+}

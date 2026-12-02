@@ -71,7 +71,12 @@ const cacheLimit = 4096
 var discovery = struct {
 	sync.Mutex
 	m map[string]*discovered
-}{m: map[string]*discovered{}}
+	// probed holds the keys LocalConfig already asked git about without
+	// getting an answer it could keep (not a work tree, a bare repository, a
+	// path git spells differently): asking again would cost a second git call
+	// on every read. It only ever skips that probe, never answers anything.
+	probed map[string]bool
+}{m: map[string]*discovered{}, probed: map[string]bool{}}
 
 // discoveryKey names dir's entry: dir made absolute, with the variables that
 // steer discovery. ok is false when the environment chooses the repository
@@ -212,9 +217,22 @@ func localConfigFile(ctx context.Context, dir string) (string, []byte) {
 	}
 	d := cachedDiscovery(dir)
 	if d == nil {
-		// Discovering costs one git call, and the key is usually read again.
-		if _, err := toplevel(ctx, dir); err == nil {
-			d = cachedDiscovery(dir)
+		// Discovering costs one git call, and the key is usually read again;
+		// where it gave nothing to keep, it isn't tried again.
+		_, key, _ := discoveryKey(dir)
+		discovery.Lock()
+		probed := discovery.probed[key]
+		if !probed {
+			if len(discovery.probed) >= cacheLimit {
+				discovery.probed = map[string]bool{}
+			}
+			discovery.probed[key] = true
+		}
+		discovery.Unlock()
+		if !probed {
+			if _, err := toplevel(ctx, dir); err == nil {
+				d = cachedDiscovery(dir)
+			}
 		}
 	}
 	if d == nil {
