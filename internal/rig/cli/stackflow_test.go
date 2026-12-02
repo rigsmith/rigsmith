@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -680,12 +681,25 @@ func (g *gitServer) commit(t *testing.T, name, file, body, msg string) {
 // six processes. onMain builds on main's tip; otherwise main is created.
 func (g *gitServer) importCommit(t *testing.T, name, file, body, msg string, onMain bool) {
 	t.Helper()
+	g.importFiles(t, name, map[string]string{file: body}, msg, onMain)
+}
+
+// importFiles is importCommit for several files at once.
+func (g *gitServer) importFiles(t *testing.T, name string, files map[string]string, msg string, onMain bool) {
+	t.Helper()
 	var stream strings.Builder
 	fmt.Fprintf(&stream, "commit refs/heads/main\ncommitter t <t@t> %d +0000\ndata %d\n%s\n", time.Now().Unix(), len(msg)+1, msg)
 	if onMain {
 		stream.WriteString("from refs/heads/main^0\n")
 	}
-	fmt.Fprintf(&stream, "M 100644 inline %s\ndata %d\n%s\n", file, len(body), body)
+	paths := make([]string, 0, len(files))
+	for file := range files {
+		paths = append(paths, file)
+	}
+	sort.Strings(paths)
+	for _, file := range paths {
+		fmt.Fprintf(&stream, "M 100644 inline %s\ndata %d\n%s\n", file, len(files[file]), files[file])
+	}
 	cmd := exec.Command("git", "--git-dir", g.path(name), "fast-import", "--quiet")
 	cmd.Stdin = strings.NewReader(stream.String())
 	if out, err := cmd.CombinedOutput(); err != nil {

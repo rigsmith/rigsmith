@@ -42,6 +42,7 @@ var packageDir string
 
 func TestMain(m *testing.M) {
 	packageDir, _ = os.Getwd()
+	skipGitLauncher()
 	code := m.Run()
 	packageCleanups.Lock()
 	for i := len(packageCleanups.fns) - 1; i >= 0; i-- {
