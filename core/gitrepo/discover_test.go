@@ -178,15 +178,17 @@ func TestToplevelSeesAContinuedWorktreeValueChanged(t *testing.T) {
 	ctx := context.Background()
 	root := realDir(t)
 	mustGit(t, root, "init", "-q")
-	appendConfig(t, root, "[core]\n\tworktree = \\\n"+root+"\n")
-	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
-		t.Fatal(err)
+	// Slashes: a backslash in a config value is an escape (Windows paths).
+	appendConfig(t, root, "[core]\n\tworktree = \\\n"+filepath.ToSlash(root)+"\n")
+	// The continuation is read: git's top is the path on the next line.
+	if got, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil || !samePath(filepath.FromSlash(got), root) {
+		t.Fatalf("with the continued value, Toplevel = %q, %v; want %q", got, err, root)
 	}
 	mustBeCached(t, root)
 	other := realDir(t)
-	replaceConfig(t, root, "\\\n"+root+"\n", "\\\n"+other+"\n")
+	replaceConfig(t, root, "\\\n"+filepath.ToSlash(root)+"\n", "\\\n"+filepath.ToSlash(other)+"\n")
 	got, err := (&Repo{Dir: root}).Toplevel(ctx)
-	if want := mustGit(t, root, "rev-parse", "--show-toplevel"); err != nil || got != want || want != other {
+	if want := mustGit(t, root, "rev-parse", "--show-toplevel"); err != nil || got != want || !samePath(filepath.FromSlash(want), other) {
 		t.Fatalf("after the continued value changed, Toplevel = %q, %v; want git's %q (%q)", got, err, want, other)
 	}
 }
@@ -197,16 +199,17 @@ func TestToplevelSeesACaseOnlyWorktreeChange(t *testing.T) {
 	ctx := context.Background()
 	root := realDir(t)
 	mustGit(t, root, "init", "-q")
-	appendConfig(t, root, "[core]\n\tworktree = "+root+"\n")
+	slashed := filepath.ToSlash(root) // a backslash in a config value is an escape
+	appendConfig(t, root, "[core]\n\tworktree = "+slashed+"\n")
 	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err != nil {
 		t.Fatal(err)
 	}
 	mustBeCached(t, root)
 	// Flip the case of the path's first letter (t.TempDir's own name, 001,
 	// has none).
-	i := strings.IndexFunc(root, func(r rune) bool { return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' })
-	flipped := root[:i] + strings.Map(func(r rune) rune { return r ^ 0x20 }, root[i:i+1]) + root[i+1:]
-	replaceConfig(t, root, "worktree = "+root, "worktree = "+flipped)
+	i := strings.IndexFunc(slashed, func(r rune) bool { return 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' })
+	flipped := slashed[:i] + strings.Map(func(r rune) rune { return r ^ 0x20 }, slashed[i:i+1]) + slashed[i+1:]
+	replaceConfig(t, root, "worktree = "+slashed, "worktree = "+flipped)
 	noGit(t)
 	if _, err := (&Repo{Dir: root}).Toplevel(ctx); err == nil {
 		t.Fatal("answered from the cache after core.worktree changed case")
@@ -259,7 +262,7 @@ func TestRememberRejectsASnapshotOlderThanTheConfig(t *testing.T) {
 	forget(t, root)
 
 	pre := snapshotFor(root)
-	appendConfig(t, root, "[core]\n\tworktree = "+realDir(t)+"\n") // the concurrent write
+	appendConfig(t, root, "[core]\n\tworktree = "+filepath.ToSlash(realDir(t))+"\n") // the concurrent write
 	remember(root, top, common, pre)
 	if cachedDiscovery(root) != nil {
 		t.Fatal("kept an answer whose snapshot predates a config write")
