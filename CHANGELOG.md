@@ -1,5 +1,12 @@
 # github.com/rigsmith/rigsmith
 
+## 1.30.2
+
+### 🩹 Fixes
+
+- **rig:** `rig stack` commands start fewer git processes: the stackspace's root and its `rig.stackHome*` and `remote.origin.url` settings are found once and remembered for the rest of the command, rather than asked of git each time a step needs them. A remembered answer is used only while the repository's `.git` and config file on disk are unchanged, so a setting rig or anything else writes in the meantime is read again.
+- On Windows, every rigsmith tool starts git with one process instead of two. Git for Windows puts a launcher on PATH (`Git\cmd\git.exe` or `Git\bin\git.exe`) that only sets a few variables and starts the real `Git\mingw64\bin\git.exe`; the tools now start the real one directly, with the environment the launcher would have given it (`MSYSTEM` and `PLINK_PROTOCOL` when unset, and PATH led by Git's `mingw64\bin`, `usr\bin` and `%HOME%\bin`, read afresh for each call), so hooks and transports behave as before. Elsewhere, and when no launcher is on PATH, git is started as it always was. A `git` line in a script or step of your own, run through a shell, is started by that shell as before.
+
 ## 1.30.1
 
 ### 🩹 Fixes
