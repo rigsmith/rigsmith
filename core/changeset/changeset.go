@@ -1,7 +1,6 @@
 // Package changeset models the on-disk changeset format — a markdown file with a
-// YAML-ish frontmatter block naming packages and their bump, followed by a
-// summary. It is the shared @changesets format, so files written here are
-// readable by the JS @changesets tool and vice versa.
+// YAML mapping of packages to bumps, optional @changesets/parse 1.1 metadata
+// under _, and a summary. Parse also accepts legacy Changerig syntax.
 //
 // Ported from net-changesets' Shared/ChangesetsRepository.cs and ChangesetFile.cs.
 package changeset
@@ -14,8 +13,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Bump is the version bump a changeset requests for a package.
@@ -106,6 +106,12 @@ type Changeset struct {
 	// when the run resolved them for a changelog generator that renders
 	// references. Zero otherwise.
 	Ref Ref
+
+	// BumpsResolved makes none literal even on typed changesets. Legacy
+	// files and synthetic commits use zero as a request for inference.
+	BumpsResolved bool `json:"-"`
+	// Preserve unknown YAML key/value pairs in order, including anchors.
+	metadata []*yaml.Node
 }
 
 // EffectiveType resolves the changeset's conventional type: the explicit
@@ -277,6 +283,8 @@ var errMalformedLine = errors.New("malformed")
 // alone it would release nothing and strand the changeset.
 var errNoBump = errors.New("no bump")
 
+var errMetadata = errors.New("metadata mapping")
+
 // parseReleaseLine reads a frontmatter package line the way @changesets' YAML
 // parser does: the name double-quoted (`"lib"`), single-quoted (`'lib'`, with
 // `”` for a quote) or plain (`lib`), then optionally `: bump`, the bump plain
@@ -345,19 +353,23 @@ func parseReleaseLine(line string) (name, bump string, err error) {
 	}
 	// @changesets refuses a package name that is empty once trimmed, which a
 	// quoted name ("  ", "\u0020") can be.
-	if strings.TrimSpace(name) == "" {
-		return "", "", errMalformedLine
-	}
 	// No package name holds a control character or invalid UTF-8, and one
 	// that did would reach the terminal wherever a name is printed (an
 	// escape like \e or \n decodes to exactly that). The error quotes the
 	// line with %q, so the refusal itself prints safely.
-	if !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+	if !validText(name) {
 		return "", "", errMalformedLine
 	}
 	s = strings.TrimSpace(stripComment(s))
 	if s == "" {
 		return name, "", nil
+	}
+	// Older Changerig could write a quoted "_" package with a scalar bump.
+	if name == "_" && (s == ":" || strings.HasPrefix(s, ": ") || strings.HasPrefix(s, ":\t")) {
+		value := strings.TrimSpace(s[1:])
+		if strings.HasPrefix(strings.TrimSpace(line), "_") || value == "" || strings.HasPrefix(value, "{") {
+			return name, "", errMetadata
+		}
 	}
 	if s == ":" {
 		return name, "", errNoBump
@@ -453,6 +465,8 @@ func Parse(content, id string) (*Changeset, error) {
 	}
 
 	seen := map[string]bool{}
+	legacyType, legacyScope := false, false
+	auto := false
 	bare := ""   // the first package line with no bump, which needs a type
 	column := -1 // where the frontmatter's keys start: the first key line's indentation
 	for i < len(lines) && lines[i] != "---" {
@@ -474,6 +488,10 @@ func Parse(content, id string) (*Changeset, error) {
 		}
 		// Optional `type:` line (conventional-commit type, `!` => breaking).
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "type:") {
+			if legacyType || cs.BumpsResolved {
+				return nil, fmt.Errorf("changeset %q: duplicate or mixed type metadata", id)
+			}
+			legacyType = true
 			val := strings.TrimSpace(strings.TrimPrefix(t, "type:"))
 			val = strings.Trim(val, `"'`)
 			cs.Breaking = strings.HasSuffix(val, "!")
@@ -482,6 +500,10 @@ func Parse(content, id string) (*Changeset, error) {
 			continue
 		}
 		if t := strings.TrimSpace(line); strings.HasPrefix(t, "scope:") {
+			if legacyScope || cs.BumpsResolved {
+				return nil, fmt.Errorf("changeset %q: duplicate or mixed scope metadata", id)
+			}
+			legacyScope = true
 			cs.Scope = strings.Trim(strings.TrimSpace(strings.TrimPrefix(t, "scope:")), `"'`)
 			i++
 			continue
@@ -493,6 +515,27 @@ func Parse(content, id string) (*Changeset, error) {
 			continue
 		}
 		name, bumpText, err := parseReleaseLine(line)
+		if errors.Is(err, errMetadata) {
+			if legacyType || legacyScope || seen["_"] {
+				return nil, fmt.Errorf("changeset %q: duplicate or mixed _ metadata", id)
+			}
+			start := i
+			i++
+			for i < len(lines) && lines[i] != "---" {
+				t := strings.TrimSpace(lines[i])
+				if t != "" && !strings.HasPrefix(t, "#") && indentOf(lines[i]) <= column {
+					break
+				}
+				i++
+			}
+			// The final line break is significant for YAML block scalars.
+			if err := cs.parseMetadata(strings.Join(lines[start:i], "\n") + "\n"); err != nil {
+				return nil, fmt.Errorf("changeset %q: invalid _ metadata: %w", id, err)
+			}
+			cs.BumpsResolved = true
+			seen["_"] = true
+			continue
+		}
 		if errors.Is(err, errNoBump) {
 			// YAML lets a value continue on the lines below its key when they
 			// are indented deeper (`lib:` then `  patch`), comments and blank
@@ -506,7 +549,7 @@ func Parse(content, id string) (*Changeset, error) {
 			}
 		}
 		if errors.Is(err, errNoBump) {
-			return nil, fmt.Errorf("changeset %q: %q has a colon but no bump; give major, minor, patch or none, or drop the colon to let the type decide", id, name)
+			return nil, fmt.Errorf("changeset %q: %q has a colon but no bump; give major, minor, patch or none", id, name)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("changeset %q: malformed frontmatter line %q", id, line)
@@ -527,6 +570,7 @@ func Parse(content, id string) (*Changeset, error) {
 			if !ok {
 				return nil, fmt.Errorf("changeset %q: invalid bump type %q", id, bumpText)
 			}
+			auto = auto || strings.EqualFold(bumpText, "auto")
 			bump = b
 		}
 		cs.Releases = append(cs.Releases, Release{Name: name, Bump: bump})
@@ -536,14 +580,20 @@ func Parse(content, id string) (*Changeset, error) {
 		return nil, fmt.Errorf("changeset %q: missing closing frontmatter delimiter", id)
 	}
 
+	if cs.BumpsResolved && (bare != "" || auto) {
+		return nil, fmt.Errorf("changeset %q: _ metadata requires explicit major, minor, patch or none bumps", id)
+	}
 	cs.Summary = summaryAfter(lines, i)
 	normalizeConventional(cs)
+	if cs.Type == "" && !auto {
+		cs.BumpsResolved = true
+	}
 	// A bare package line takes its bump from the type. With no type, from
 	// the frontmatter or the summary's prefix, it has no bump at all and would
 	// strand the changeset; @changesets refuses it too, as a frontmatter that
 	// isn't a mapping.
 	if bare != "" && cs.Type == "" {
-		return nil, fmt.Errorf("changeset %q: %q has no bump; give it one (`: patch`, `: minor`, `: major` or `: none`), or add a `type:` line for it to take the bump from", id, bare)
+		return nil, fmt.Errorf("changeset %q: %q has no bump; give it one (`: patch`, `: minor`, `: major` or `: none`), or use `add -t` to infer one", id, bare)
 	}
 	return cs, nil
 }
@@ -569,41 +619,17 @@ func joinFrom(lines []string, start int) string {
 	return strings.Join(lines[start:], "\n")
 }
 
-// Render produces the canonical on-disk representation of a changeset. A
-// conventional type (with the breaking flag) is written as a `type:` line; a
-// release with BumpNone is written bare (no `: bump`), meaning "derive from type".
-// With no type to derive from, BumpNone is written as `: none`, since Parse
-// refuses a bare line that has no type.
+// Render and RenderScoped take resolved bumps. Callers with untrusted input
+// or additional metadata should use Changeset.Render for validation errors.
+// The string-only helpers return an empty string on invalid input.
 func Render(releases []Release, summary, typ string, breaking bool) string {
 	return RenderScoped(releases, summary, typ, "", breaking)
 }
 
-// RenderScoped is Render with a conventional scope — which tool the change
-// belongs to — written as its own frontmatter line.
 func RenderScoped(releases []Release, summary, typ, scope string, breaking bool) string {
-	var b strings.Builder
-	b.WriteString("---\n")
-	if typ != "" {
-		if breaking {
-			typ += "!"
-		}
-		fmt.Fprintf(&b, "type: %s\n", typ)
-	}
-	if scope != "" {
-		fmt.Fprintf(&b, "scope: %s\n", scope)
-	}
-	_, _, prefixed := ParseConventional(summary)
-	typed := typ != "" || prefixed
-	for _, r := range releases {
-		if r.Bump == BumpNone && typed {
-			fmt.Fprintf(&b, "%q\n", r.Name)
-		} else {
-			fmt.Fprintf(&b, "%q: %s\n", r.Name, r.Bump.String())
-		}
-	}
-	b.WriteString("---\n\n")
-	b.WriteString(summary)
-	return b.String()
+	cs := Changeset{Releases: releases, Summary: summary, Type: typ, Scope: scope, Breaking: breaking, BumpsResolved: true}
+	out, _ := cs.Render()
+	return out
 }
 
 const readmeName = "README.md"

@@ -258,8 +258,7 @@ func TestAddBumpOverride(t *testing.T) {
 	assertContains(t, readFile(t, files[0]), `"pkg-a": minor`)
 }
 
-// --type writes the conventional type into the frontmatter and leaves the
-// per-package bump to derive from it (no explicit bump on the release line).
+// --type records both the conventional type and its inferred bump.
 func TestAddTypeDerivesBump(t *testing.T) {
 	dir := newWorkspace(t)
 
@@ -270,7 +269,7 @@ func TestAddTypeDerivesBump(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatalf("changeset files = %d, want 1", len(files))
 	}
-	want := "---\ntype: feat\n\"pkg-a\"\n---\n\na feature"
+	want := "---\n\"pkg-a\": minor\n_:\n  type: feat\n---\n\na feature"
 	if got := readFile(t, files[0]); got != want {
 		t.Errorf("changeset content = %q, want %q", got, want)
 	}
@@ -992,8 +991,7 @@ func TestAddWithoutPackageAcrossSeveralFails(t *testing.T) {
 	}
 }
 
-// The type writes itself into the frontmatter and leaves the bump to derive,
-// and a scope is recorded beside it.
+// The scope is recorded alongside the type under the reserved metadata key.
 func TestAddTypeAndScopeWriteFrontmatter(t *testing.T) {
 	dir := newWorkspace(t)
 
@@ -1004,7 +1002,7 @@ func TestAddTypeAndScopeWriteFrontmatter(t *testing.T) {
 	if len(files) != 1 {
 		t.Fatalf("changeset files = %d, want 1", len(files))
 	}
-	want := "---\ntype: feat\nscope: rig\n\"pkg-a\"\n---\n\na thing"
+	want := "---\n\"pkg-a\": minor\n_:\n  type: feat\n  scope: rig\n---\n\na thing"
 	if got := readFile(t, files[0]); got != want {
 		t.Errorf("changeset content = %q, want %q", got, want)
 	}

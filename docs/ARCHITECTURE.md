@@ -60,6 +60,22 @@ name the directory; package paths within a tool's section are relative to its
 | `jsonc` | tolerant JSONC parse (offset-preserving) + the comment-preserving editor | rig's `JsoncEditor.cs` |
 | `gitutil` / `prestate` / `since` / `walkutil` | git tags + merge-base diffs, `.changeset/pre.json` + `pre/`, changed-files→projects mapping, ignore-aware tree walking | `Shared/GitService.cs`, `PreStateRepository.cs`, `SinceChanges.cs` |
 
+### Changeset interoperability
+
+Changerig and Shiprig share `add`. It calls `planner.DeriveBump` with the
+workspace's changelog groups before writing YAML. The file records each
+requested bump and, when present, conventional type (with a breaking `!`)
+and scope under `_`. [@changesets/parse 1.1.0](https://github.com/changesets/changesets/blob/main/packages/parse/src/index.ts)
+separates that mapping from the package releases. Older parsers may reject it.
+Plain changesets omit the mapping.
+
+`core/changeset` preserves other metadata when rendering a parsed file.
+`planner.ReleaseBump` keeps the old inference rules for legacy files and
+synthetic commits. Only the planner applies pre-1.0 adjustments, grouping
+and dependency cascades. Changelog plugins receive the same type, scope,
+breaking flag and bump as before. Node is used only by the opt-in
+`TestUpstreamChangesetsParse` check (`RIG_CHANGESETS_INTEROP=1`).
+
 ### `cmd/rig/` + `internal/rig/` → `rig`
 
 `internal/rig/detect` reuses `core/ecosystem` for detection, resolves the repo

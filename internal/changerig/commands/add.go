@@ -18,6 +18,7 @@ import (
 	"github.com/rigsmith/rigsmith/core/editor"
 	"github.com/rigsmith/rigsmith/core/gitrepo"
 	"github.com/rigsmith/rigsmith/core/gitutil"
+	"github.com/rigsmith/rigsmith/core/planner"
 	"github.com/rigsmith/rigsmith/core/since"
 	"github.com/spf13/cobra"
 )
@@ -162,19 +163,21 @@ func NewAddCmd() *cobra.Command {
 			breaking := strings.HasSuffix(typ, "!")
 			typ = strings.TrimSuffix(typ, "!")
 
-			// Bump resolution: an explicit --bump is the override; otherwise, when a
-			// type is given the per-package bump is left as `auto` (BumpNone) and the
-			// engine derives it from the type. With neither, default to patch.
-			pkgBump := changeset.BumpNone
+			// Freeze only the requested bump. Version-dependent adjustments
+			// (including bumpMinorPreMajor) still belong to the release plan.
+			typ = strings.ToLower(typ)
+			pkgBump := changeset.BumpPatch
 			switch {
-			case bump != "":
+			case bump != "" && !strings.EqualFold(strings.TrimSpace(bump), "auto"):
 				b, ok := changeset.ParseBump(bump)
 				if !ok {
-					return fmt.Errorf("invalid bump %q (want major|minor|patch|auto)", bump)
+					return fmt.Errorf("invalid bump %q (want major|minor|patch|none|auto)", bump)
 				}
 				pkgBump = b
-			case typ == "":
-				pkgBump = changeset.BumpPatch
+			case typ != "":
+				pkgBump = planner.DeriveBump(typ, breaking, ws.Config.Groups())
+			case bump != "":
+				pkgBump = changeset.BumpNone // --bump auto with no conventional type
 			}
 
 			// A changeset that names no package is silently ignored by every
@@ -200,7 +203,14 @@ func NewAddCmd() *cobra.Command {
 				}
 			}
 
-			content := changeset.RenderScoped(releases, summary, typ, scope, breaking)
+			cs := changeset.Changeset{
+				Releases: releases, BumpsResolved: true, Summary: summary,
+				Type: typ, Scope: scope, Breaking: breaking,
+			}
+			content, err := cs.Render()
+			if err != nil {
+				return err
+			}
 			id, err := writeNewChangeset(ws.ChangesetDir, content)
 			if err != nil {
 				return err
@@ -231,8 +241,8 @@ func NewAddCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVarP(&message, "message", "m", "", "changeset summary (skip the prompt)")
-	f.StringVar(&bumpStr, "bump", "", "explicit bump override (major|minor|patch|auto)")
-	f.StringVarP(&typeStr, "type", "t", "", "conventional type (feat|fix|…, suffix ! for breaking); bump derives from it")
+	f.StringVar(&bumpStr, "bump", "", "bump override (major|minor|patch|none|auto)")
+	f.StringVarP(&typeStr, "type", "t", "", "conventional type (feat|fix|…, suffix ! for breaking), used to infer the bump now")
 	f.StringVar(&scopeStr, "scope", "", "which tool the change belongs to; inferred from the changed files when omitted (\"-\" for none)")
 	// Completion offers the scopes this repo actually uses — the tools under
 	// cmd/ — so the value is discoverable rather than guessed at.

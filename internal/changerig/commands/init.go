@@ -19,6 +19,8 @@ const changesetReadme = `# Changesets
 
 This folder holds changesets — intent files describing pending releases. Add one
 with ` + "`changerig add`" + `; consume them with ` + "`changerig version`" + `.
+Each package has an explicit bump. Optional type and scope metadata under
+"_" requires @changesets/parse 1.1.0 or later for JavaScript readers.
 `
 
 // NewInitCmd builds the `init` command.
@@ -214,6 +216,8 @@ This repo unions **conventional commits** with on-disk changeset files
 (versioning.source = "both"). Most releases come from commit messages; add an
 explicit changeset with ` + "`changerig add`" + ` when a commit can't capture the
 intent. Consume both with ` + "`changerig version`" + `.
+Each package has an explicit bump. Optional type and scope metadata under
+"_" requires @changesets/parse 1.1.0 or later for JavaScript readers.
 `
 	default:
 		return changesetReadme

@@ -25,9 +25,9 @@ changerig status        # the release plan these changesets produce
 | File | Badge | Why it's here |
 |---|---|---|
 | `spotty-pandas-cheer` | `minor` | explicit bump, single package, conventional summary |
-| `fluffy-rivers-mend` | `fix` | `type: fix` (patch), single package |
-| `brave-suns-shift` | `feat!` | breaking, **multi-package** major, multi-line body |
-| `quiet-lions-derive` | `feat` | **no explicit bump** — derived from `type` |
+| `fluffy-rivers-mend` | `patch` | `type: fix` under `_`, single package |
+| `brave-suns-shift` | `major` | breaking, **multi-package** major, multi-line body |
+| `quiet-lions-derive` | `minor` | bump inferred from `feat` when created |
 | `long-winded-wizard` | `minor` | long summary → scroll the detail viewport |
 | `empty-no-release` | `chore` | **empty changeset** (no releases) → "none" in detail |
 

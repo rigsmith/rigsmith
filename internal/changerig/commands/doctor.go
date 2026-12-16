@@ -225,7 +225,7 @@ func checkUnparseable(ws *Workspace, bad []*changeset.FileError) (doctor.Result,
 	}
 	return doctor.Result{Name: "changeset files", Status: doctor.Fail,
 		Detail: strings.Join(lines, "\n"),
-		Hint:   "fix the frontmatter by hand (`\"package\": patch|minor|major` per line), or delete the file; status and version refuse to run until every changeset parses"}, true
+		Hint:   "fix the frontmatter by hand (`\"package\": patch|minor|major|none` per line), or delete the file; status and version refuse to run until every changeset parses"}, true
 }
 
 // checkReleaseRecord compares the release record (versioning.record) with the

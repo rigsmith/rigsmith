@@ -1,6 +1,7 @@
 ---
 "@acme/cli": patch
-type: fix
+_:
+  type: fix
 ---
 
-fix: handle empty config files without crashing
+handle empty config files without crashing

@@ -227,7 +227,7 @@ func Plan(changesets []*changeset.Changeset, packages []plugin.Package, cfg *con
 	// packages because they should not trigger a release"): planned and dropped
 	// later, its bump would still rewrite its dependents' ranges to a version
 	// that is never released.
-	directOrder := generateModules(withoutIgnored(changesets, cfg), byName, cfg.Groups())
+	directOrder := generateModules(withoutIgnored(changesets, cfg), byName, cfg)
 	// Only these carry a major (a cascade adds patches, and a group's
 	// members take its coordinated bump), so they're the modules the
 	// pre-1.0 rule applies to; set before the cascade reads their versions.
@@ -451,13 +451,13 @@ func rewriteRange(oldRange, newVersion string) string {
 // changes from every changeset that names it. Each change's bump is the
 // changeset's explicit per-package bump when given, otherwise derived from the
 // changeset's conventional type (an explicit bump is the override).
-func generateModules(changesets []*changeset.Changeset, byName map[string]plugin.Package, groups []config.ChangelogGroup) []*Module {
+func generateModules(changesets []*changeset.Changeset, byName map[string]plugin.Package, cfg *config.Config) []*Module {
 	order := []string{}
 	index := map[string]*Module{}
 
 	for _, cs := range changesets {
 		desc := cs.Summary // TODO: route through the changelog generator (git/github enrichment)
-		typ, breaking, hasType := cs.EffectiveType()
+		typ, breaking, _ := cs.EffectiveType()
 		for _, rel := range cs.Releases {
 			m, ok := index[rel.Name]
 			if !ok {
@@ -472,7 +472,7 @@ func generateModules(changesets []*changeset.Changeset, byName map[string]plugin
 				index[rel.Name] = m
 				order = append(order, rel.Name)
 			}
-			bump := releaseBump(rel, typ, breaking, hasType, groups)
+			bump := ReleaseBump(cs, rel, cfg)
 			m.Changes = append(m.Changes, Change{Description: desc, Bump: bump, Type: typ, Scope: cs.EffectiveScope(), Breaking: breaking, Ref: cs.Ref})
 		}
 	}
@@ -488,23 +488,18 @@ func generateModules(changesets []*changeset.Changeset, byName map[string]plugin
 // the plan counts it: the explicit per-package bump, or, for a bare name in a
 // typed changeset, the bump its conventional type stands for.
 func ReleaseBump(cs *changeset.Changeset, rel changeset.Release, cfg *config.Config) changeset.Bump {
-	typ, breaking, hasType := cs.EffectiveType()
-	return releaseBump(rel, typ, breaking, hasType, cfg.Groups())
-}
-
-// releaseBump is ReleaseBump with the changeset's type already resolved.
-// Explicit per-package bump wins; otherwise derive from the type.
-func releaseBump(rel changeset.Release, typ string, breaking, hasType bool, groups []config.ChangelogGroup) changeset.Bump {
-	if rel.Bump == changeset.BumpNone && hasType {
-		return deriveBump(typ, breaking, groups)
+	if rel.Bump == changeset.BumpNone && !cs.BumpsResolved {
+		if typ, breaking, ok := cs.EffectiveType(); ok {
+			return DeriveBump(typ, breaking, cfg.Groups())
+		}
 	}
 	return rel.Bump
 }
 
-// deriveBump maps a conventional type (and breaking flag) to a version bump via
+// DeriveBump maps a conventional type (and breaking flag) to a version bump via
 // the configured groups. Breaking always wins (major); an unknown type defaults
 // to patch.
-func deriveBump(typ string, breaking bool, groups []config.ChangelogGroup) changeset.Bump {
+func DeriveBump(typ string, breaking bool, groups []config.ChangelogGroup) changeset.Bump {
 	if breaking {
 		return changeset.BumpMajor
 	}

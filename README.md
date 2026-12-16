@@ -101,6 +101,10 @@ the decisions made along the way.
 
 ### What works today
 
+`changerig add` and `shiprig add` write explicit YAML bumps. Conventional
+types and scopes use [Changesets metadata](site/changerig/lifecycle.md#type-and-scope)
+supported by `@changesets/parse` 1.1.0 and later. Existing files still work.
+
 ```sh
 # in any polyglot monorepo (.NET / Node / Go / Rust):
 changerig init                              # create .changeset/

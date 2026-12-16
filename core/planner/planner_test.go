@@ -774,3 +774,30 @@ func TestScopeReachesThePlan(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyBumpResolutionBeforeRender(t *testing.T) {
+	cfg := config.Default()
+	cfg.ChangelogGroups = []config.ChangelogGroup{{Type: "fix", Section: "Repairs", Bump: "minor"}}
+	for _, line := range []string{`"lib"`, "lib: auto", "lib: none"} {
+		legacy, err := changeset.Parse("---\ntype: fix\nscope: ui\n"+line+"\n---\n\nRepair", "old")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := legacy.Render(); err == nil {
+			t.Fatal("unresolved legacy bump would be written as none")
+		}
+		r := &legacy.Releases[0]
+		r.Bump = ReleaseBump(legacy, *r, cfg)
+		raw, err := legacy.Render()
+		if err != nil {
+			t.Fatal(err)
+		}
+		modern, err := changeset.Parse(raw, "new")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ReleaseBump(modern, modern.Releases[0], config.Default()); got != changeset.BumpMinor {
+			t.Errorf("%q: custom bump changed to %v", line, got)
+		}
+	}
+}
