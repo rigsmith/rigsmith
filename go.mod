@@ -1,4 +1,4 @@
-module github.com/rigsmith/rigsmith // rigsmith:version 1.30.2
+module github.com/rigsmith/rigsmith // rigsmith:version 1.30.3
 
 go 1.26.12
 

@@ -1,5 +1,15 @@
 # github.com/rigsmith/rigsmith
 
+## 1.30.3
+
+### 🩹 Fixes
+
+- **changerig:** Write valid Changesets YAML with explicit package bumps and preserve conventional types and scopes under the metadata key supported by @changesets/parse 1.1.0.
+
+### 📦 Build
+
+- Build with Go 1.26.12 to include the net/http fixes for GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+
 ## 1.30.2
 
 ### 🩹 Fixes
