@@ -1,6 +1,6 @@
 module github.com/rigsmith/rigsmith // rigsmith:version 1.30.2
 
-go 1.26.11
+go 1.26.12
 
 // lefthook is pinned as a build tool so the git hooks resolve it via `go tool`
 // without relying on $PATH. (Was the standalone tools/ module pre-consolidation.)
