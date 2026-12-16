@@ -34,20 +34,39 @@ func (c *Changeset) parseMetadata(block string) error {
 			c.metadata = append(c.metadata, k, node)
 			continue
 		}
-		if node.ShortTag() != "!!str" || !validText(node.Value) {
+		// Decode resolves aliases, whereas an alias node's Value is its name.
+		value, ok := values[key].(string)
+		if !ok || node.ShortTag() != "!!str" || !validText(value) {
 			return fmt.Errorf("%s must be a non-empty string without control characters", key)
 		}
+		// Rendering rebuilds these fields. Keep references to their original
+		// scalars valid even if a field is later edited or removed.
+		for _, target := range []*yaml.Node{k, node} {
+			if target.Anchor != "" {
+				inlineFieldAliases(m.Content[i+2:], target)
+			}
+		}
 		if key == "type" {
-			c.Breaking = strings.HasSuffix(node.Value, "!")
-			c.Type = strings.ToLower(strings.TrimSuffix(node.Value, "!"))
+			c.Breaking = strings.HasSuffix(value, "!")
+			c.Type = strings.ToLower(strings.TrimSuffix(value, "!"))
 			if !validText(c.Type) {
 				return fmt.Errorf("missing conventional type")
 			}
 		} else {
-			c.Scope = node.Value
+			c.Scope = value
 		}
 	}
 	return nil
+}
+
+func inlineFieldAliases(nodes []*yaml.Node, target *yaml.Node) {
+	for i, n := range nodes {
+		if n.Kind == yaml.AliasNode && n.Alias == target {
+			nodes[i] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: target.Value}
+		} else {
+			inlineFieldAliases(n.Content, target)
+		}
+	}
 }
 
 func validText(s string) bool {

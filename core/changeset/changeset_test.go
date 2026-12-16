@@ -538,9 +538,70 @@ Fix the crash`
 	}
 }
 
+func TestMetadataReadsAliasedTypeAndScope(t *testing.T) {
+	in := `---
+lib: major
+_:
+  label: &kind feat!
+  area: &areaName previews
+  type: *kind
+  scope: *areaName
+---
+
+Change the preview API`
+	cs, err := Parse(in, "aliases")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs.Type != "feat" || !cs.Breaking || cs.Scope != "previews" {
+		t.Fatalf("aliased fields: %+v", cs)
+	}
+	out, err := cs.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(yamlFrontmatter(t, out), yamlFrontmatter(t, in)) {
+		t.Errorf("alias values changed:\n%s", out)
+	}
+}
+
+func TestMetadataKeepsAliasesToReplacedFields(t *testing.T) {
+	in := `---
+lib: patch
+_:
+  type: &kind fix
+  scope: &area "001"
+  copy: *kind
+  review:
+    labels: [*area, {original: *kind}]
+---
+
+Fix the preview`
+	cs, err := Parse(in, "copies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs.Type, cs.Scope = "perf", ""
+	out, err := cs.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := yamlFrontmatter(t, in)
+	fields := want["_"].(map[string]any)
+	fields["type"] = "perf"
+	delete(fields, "scope")
+	if !reflect.DeepEqual(yamlFrontmatter(t, out), want) {
+		t.Errorf("nested aliases changed:\n%s", out)
+	}
+	if _, err := Parse(out, "rewritten"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMalformedMetadata(t *testing.T) {
 	for _, front := range []string{
 		"_:", "_: null", "_: patch", "_: {}\n\"_\": patch", "_: bad", "_: [a]", "_: {type: [feat]}", "_: {scope: false}",
+		"_: {label: &kind false, type: *kind}", "_: {area: &name ' ', scope: *name}",
 		"_: {type: ''}", "_: {type: '!'}", "_: {scope: \"\\e\"}", "_: {type: fix, type: feat}",
 		"_: {nested: {x: 1, x: 2}}", "_: {}\n'_': {}", "_:\n\ttype: fix", "_: {type: fix",
 		"type: feat\n_: {type: fix}", "_: {}\nscope: ui", "_: {}\nlib: major",

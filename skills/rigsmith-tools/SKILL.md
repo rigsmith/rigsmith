@@ -547,8 +547,12 @@ dependents. Let `version` own them.
 
 Use `changerig add -p <pkg> -t fix --scope <tool> -m "<summary>"` for typed
 entries. It writes the configured bump now and puts type and scope under
-`_` (requires `@changesets/parse` 1.1.0 or newer). For older parsers use
-`--bump patch --scope -` with an unprefixed summary. Keep existing legacy
+`_` (requires `@changesets/parse` 1.1.0 or newer).
+
+For older parsers, use an untyped command such as
+`changerig add -p my/pkg --bump patch --scope - -m "Fix the preview crash"`.
+Omit `-t` and any conventional prefix in the summary. `--scope -` disables
+scope inference so the file contains no `_` metadata. Keep existing legacy
 files intact. Never write bare package lines or `auto` into new files.
 
 Two release behaviors follow @changesets v3.

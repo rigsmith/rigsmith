@@ -123,7 +123,9 @@ and `"lib": patch`.
 
 [**@changesets/parse 1.1.0**](https://github.com/changesets/changesets/blob/main/packages/parse/CHANGELOG.md)
 introduced `_` metadata. Older parsers can reject it. For older tooling, use
-a plain summary, an explicit bump and `--scope -` to suppress scope inference.
+`changerig add -p my/pkg --bump patch --scope - -m "Fix the preview crash"`.
+Omit `-t` and any conventional prefix in the summary. `--scope -` suppresses
+scope inference so the file contains no `_` metadata.
 The JS parser exposes metadata separately from releases. Changerig handles
 the changelog grouping.
 
