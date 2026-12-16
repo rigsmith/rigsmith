@@ -1,10 +1,11 @@
 ---
 "@acme/core": major
 "@acme/cli": major
-type: feat!
+_:
+  type: feat!
 ---
 
-feat!: rename the `parse()` entrypoint to `read()`
+rename the `parse()` entrypoint to `read()`
 
 The old `parse()` export is removed. Update imports:
 

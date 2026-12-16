@@ -71,23 +71,33 @@ changerig add                 # interactive: pick packages, bump, message, scope
 several, `add` says so rather than writing a changeset that names none — such a
 file is silently ignored by every later step.
 
-Writes a `.changeset/*.md` file in the shared @changesets format: which
-packages change, at what bump level (`major`/`minor`/`patch`), and a summary
-line that becomes the changelog entry.
-
-### Type and scope
-
-A changeset can carry a conventional **type** and **scope**, either as
-frontmatter or as a `feat(rig): …` prefix on the summary:
+Each new `.changeset/*.md` lists the requested bump for each package
+(`major`, `minor`, `patch` or `none`). The summary becomes the changelog entry.
+With no type or scope, the file uses traditional Changesets frontmatter.
 
 ```md
 ---
-type: feat
-scope: rig
-"github.com/you/repo"
+"my/pkg": patch
 ---
 
-new `rig stack` — several repos fused into one history
+Stop the crash
+```
+
+### Type and scope
+
+`changerig add -p my/pkg -t feat --scope rig -m "Add stack support"` writes
+the conventional fields under the reserved `_` key. A `feat(rig): …` prefix
+on the message can supply the same fields.
+
+```md
+---
+"my/pkg": minor
+_:
+  type: feat
+  scope: rig
+---
+
+Add stack support
 ```
 
 They do different jobs. The **type** picks the changelog section and, when no
@@ -103,26 +113,35 @@ for (a major the 💥 Breaking section, a minor the `feat` group's, a patch the
 such section, and its released dependencies get a 🌊 Dependencies section of
 their own, one bullet each, after the groups.
 
-Note the package line above carries no bump. Leave it off and the type decides;
-give one and it wins, per package — which is how one changeset can be a feature
-for an app and a patch for the library under it.
+`add` resolves the bump **when it creates the file**, using the project's
+`changelogGroups`. Changing the mapping later leaves that bump intact.
+`--bump auto` asks for inference. With no type, omitting the flag defaults to
+`patch` and an explicit `auto` yields `none`. An explicit bump wins, including
+`none`. Repeat `-p` to give several packages the same bump. To request different
+bumps in one file, edit the individual lines, for example `"app": minor`
+and `"lib": patch`.
 
-The frontmatter is YAML, as @changesets reads it: a package name can be
-double-quoted (`"@acme/lib": minor`), single-quoted (`'@acme/lib': minor`) or,
-without a leading `@`, plain (`lib: minor`); a bump can be quoted; and blank
-lines and `#` comments are fine. What that YAML refuses is refused here too:
-a package listed twice, a colon with no bump after it (`lib:`; leave the colon
-off to let the type decide), and a tab in a line's indentation. A changeset
-that lists a package twice no longer loads, so keep one line per package, with
-the bump it needs; `lib`, `'lib'` and `"lib"` are the same package. A package line
-with no bump needs a type, from a `type:` line or the summary's `feat:`-style
-prefix; without one it is refused rather than releasing nothing.
+[**@changesets/parse 1.1.0**](https://github.com/changesets/changesets/blob/main/packages/parse/CHANGELOG.md)
+introduced `_` metadata. Older parsers can reject it. For older tooling, use
+a plain summary, an explicit bump and `--scope -` to suppress scope inference.
+The JS parser exposes metadata separately from releases. Changerig handles
+the changelog grouping.
+
+Existing files stay untouched. Changerig still reads top-level `type:` and
+`scope:`, bare package lines and `auto`. As before, legacy files with a
+conventional type (including a summary prefix) infer bare, `auto` and `none`
+bumps at planning time. Commit-derived changes also use the current mapping.
+In files with `_`, each package needs an explicit bump and `none` is literal.
+
+Quote names beginning with `@`. Plain, single-quoted and double-quoted names
+identify the same package. Comments and blank lines are fine. Duplicate
+packages, missing values such as `lib:` and tab indentation are errors.
 
 `--scope` is inferred from what the branch changed, so it is one less thing to
 remember: a diff confined to `cmd/rig` or `internal/rig` infers `rig`, and a
 diff spanning several tools infers nothing rather than guessing.
 
-A `!` on the type marks a breaking change — `feat(rig)!: …`, or `type: feat!` —
+A `!` on the type marks a breaking change — `feat(rig)!: …`, or `type: feat!` under `_` —
 which renders under **💥 Breaking Changes**, ahead of every other section, and
 derives a major bump. Like any derived bump, an explicit per-package bump on the
 changeset still wins, so `"pkg": patch` with `feat!` releases a patch.
@@ -172,7 +191,7 @@ Flags:
 | Flag | Meaning |
 |------|---------|
 | `-p, --package` | Package to include (repeatable) |
-| `--bump` | Explicit bump: `major` / `minor` / `patch` / `auto` |
+| `--bump` | `major` / `minor` / `patch` / `none`, or `auto` to infer at creation |
 | `-t, --type` | Conventional type (`feat`/`fix`/…, suffix `!` for breaking); the bump derives from it when `--bump` is omitted |
 | `-m, --message` | Changeset summary (skip the prompt) |
 | `--empty` | Write an empty changeset that names no packages |

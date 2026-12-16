@@ -545,7 +545,13 @@ stamps every ecosystem's manifest, and renders `CHANGELOG.md`. Editing version
 numbers or changelog entries by hand drifts from this and silently misses
 dependents. Let `version` own them.
 
-changerig matches canonical @changesets (v3) exactly, so two things surprise:
+Use `changerig add -p <pkg> -t fix --scope <tool> -m "<summary>"` for typed
+entries. It writes the configured bump now and puts type and scope under
+`_` (requires `@changesets/parse` 1.1.0 or newer). For older parsers use
+`--bump patch --scope -` with an unprefixed summary. Keep existing legacy
+files intact. Never write bare package lines or `auto` into new files.
+
+Two release behaviors follow @changesets v3.
 `version` with no pending changesets **exits 1** (check `status` first in a
 script), and a `"private": true` package is **treated as ignored** — never
 versioned, and a changeset mixing it with a public one fails — unless the config

@@ -1,9 +1,9 @@
 ---
-"@acme/utils"
-type: feat
+"@acme/utils": minor
+_:
+  type: feat
 ---
 
-feat: add a debounce helper
+add a debounce helper
 
-No explicit bump on the package line, so the bump is derived from the
-`type: feat` (→ minor) at version time. The browser badge shows `feat`.
+The default `feat` mapping gives this package a minor bump at creation time.

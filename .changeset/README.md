@@ -18,8 +18,9 @@ becomes the bullet's lead-in and groups that tool's entries together. `add`
 infers the scope from the files your branch touched, so in practice you only
 type it when it guesses wrong.
 
-Leave the bump off a typed changeset — `"github.com/rigsmith/rigsmith"` with no
-`: minor` — and the type decides it.
+Omit `--bump` to have `add` write the bump from the configured type mapping.
+Type and scope go under `_`, supported by `@changesets/parse` 1.1.0 and later.
+Leave older files with bare package lines in place. Changerig still reads them.
 
 ## Two packages, two release lines
 
@@ -45,9 +46,10 @@ That writes:
 
 ```md
 ---
-type: fix
-scope: clauderig-ui
-"github.com/rigsmith/rigsmith/ui"
+"github.com/rigsmith/rigsmith/ui": patch
+_:
+  type: fix
+  scope: clauderig-ui
 ---
 
 Fix the tray's profile list
@@ -65,7 +67,7 @@ release makes no `vX.Y.Z` tag, so the CLI build doesn't run; a change that touch
 ## What `add` writes
 
 `add` writes a `.changeset/*.md` in the shared @changesets format (the changed
-package, its bump level or type, and a summary line that becomes the changelog
+package, its bump, optional metadata, and a summary line that becomes the changelog
 entry). `changerig status` shows the pending plan; `changerig version` (run by
 the release pipeline) consumes the files.
 

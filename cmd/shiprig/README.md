@@ -48,6 +48,10 @@ shiprig version --yes --release-as my/pkg=0.1.0   # first release of the unpubli
 shiprig info
 ```
 
+`shiprig add` shares [Changerig's changeset format](../../site/changerig/lifecycle.md#type-and-scope).
+It records the requested bumps immediately. Files with a type or scope use
+`_` metadata, which requires `@changesets/parse` 1.1.0 or newer on the JS side.
+
 In a `rig stack` stackspace the pipeline adjusts itself: `version` stamps
 nothing into a member's manifest (the number is recorded in
 `.changeset/versions.json` and reaches the build as `${version.<pkg>}`), and

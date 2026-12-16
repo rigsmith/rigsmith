@@ -87,7 +87,7 @@ func changesetBadge(cs *changeset.Changeset) (string, lipgloss.Style) {
 	for _, r := range cs.Releases {
 		hi = hi.Max(r.Bump)
 	}
-	if hi != changeset.BumpNone {
+	if hi != changeset.BumpNone || len(cs.Releases) > 0 && cs.BumpsResolved {
 		return hi.String(), styleFor(hi)
 	}
 	if typ, breaking, ok := cs.EffectiveType(); ok {
@@ -365,7 +365,7 @@ func renderChangesetBody(cs *changeset.Changeset) string {
 	}
 	for _, r := range cs.Releases {
 		bump := r.Bump.String()
-		if r.Bump == changeset.BumpNone {
+		if r.Bump == changeset.BumpNone && !cs.BumpsResolved {
 			bump = DimStyle.Render("auto")
 		} else {
 			bump = styleFor(r.Bump).Render(bump)

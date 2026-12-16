@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 func TestParseStandard(t *testing.T) {
@@ -122,8 +124,7 @@ func TestRenderRoundTrip(t *testing.T) {
 }
 
 func TestTypeDrivenChangeset(t *testing.T) {
-	// type: feat with bumpless package lines (the type-driven form).
-	out := Render([]Release{{"Core", BumpNone}}, "add a feature", "feat", false)
+	out := "---\ntype: feat\n\"Core\"\n---\n\nadd a feature"
 	cs, err := Parse(out, "x")
 	if err != nil {
 		t.Fatal(err)
@@ -470,27 +471,94 @@ func TestParseBareNameTypedBySummary(t *testing.T) {
 	}
 }
 
-// Render writes a bumpless release bare only when there is a type for it to
-// take its bump from; otherwise it writes `: none`, which Parse reads back.
-func TestRenderBumplessRelease(t *testing.T) {
-	for _, tc := range []struct {
-		name, typ, summary, wantLine string
-	}{
-		{"typed", "fix", "a change", "\"lib\"\n"},
-		{"typed by the summary", "", "fix: a change", "\"lib\"\n"},
-		{"untyped", "", "a change", "\"lib\": none\n"},
-	} {
-		out := Render([]Release{{"lib", BumpNone}}, tc.summary, tc.typ, false)
-		if !strings.Contains(out, "\n"+tc.wantLine) {
-			t.Errorf("%s: rendered %q, want the line %q", tc.name, out, tc.wantLine)
+// Decode independently of Parse, which also understands non-YAML legacy files.
+func yamlFrontmatter(t *testing.T, file string) map[string]any {
+	t.Helper()
+	front, _, ok := strings.Cut(strings.TrimPrefix(file, "---\n"), "\n---\n")
+	if !ok {
+		t.Fatalf("missing delimiters: %q", file)
+	}
+	var result map[string]any
+	if err := yaml.Unmarshal([]byte(front+"\n"), &result); err != nil {
+		t.Fatalf("invalid YAML: %v\n%s", err, file)
+	}
+	return result
+}
+
+func TestRenderResolvedBumps(t *testing.T) {
+	rels := []Release{{`@acme/a"b\c`, BumpMajor}, {"type", BumpMinor}, {"scope", BumpPatch}, {"lib", BumpNone}}
+	for _, scope := range []string{"previews", "true", "ui: inputs #1", "100", "a'b", "null"} {
+		out := RenderScoped(rels, "Drop the API", "feat", scope, true)
+		want := map[string]any{`@acme/a"b\c`: "major", "type": "minor", "scope": "patch", "lib": "none",
+			"_": map[string]any{"type": "feat!", "scope": scope}}
+		if got := yamlFrontmatter(t, out); !reflect.DeepEqual(got, want) {
+			t.Fatalf("frontmatter = %#v, want %#v", got, want)
 		}
-		cs, err := Parse(out, "x")
+		cs, err := Parse(out, "new")
 		if err != nil {
-			t.Errorf("%s: rendered changeset does not parse: %v", tc.name, err)
-			continue
+			t.Fatal(err)
 		}
-		if len(cs.Releases) != 1 || cs.Releases[0] != (Release{"lib", BumpNone}) {
-			t.Errorf("%s: releases = %+v", tc.name, cs.Releases)
+		if !reflect.DeepEqual(cs.Releases, rels) || !cs.BumpsResolved || cs.Type != "feat" || !cs.Breaking || cs.Scope != scope || cs.Summary != "Drop the API" {
+			t.Fatalf("round trip: %+v", cs)
+		}
+	}
+	if got := Render([]Release{{"lib", BumpNone}}, "plain", "", false); got != "---\n\"lib\": none\n---\n\nplain" {
+		t.Errorf("traditional file: %q", got)
+	}
+}
+
+func TestMetadataRetainsUnknownFields(t *testing.T) {
+	in := `---
+"_": # another tool's fields
+  type: fix
+  scope: previews
+  ticket: &ticket "001"
+  copy: *ticket
+  review: {urgent: true, ids: [2, 3], link: null}
+  notes: |
+    first
+    second
+lib: patch
+---
+
+Fix the crash`
+	cs, err := Parse(in, "extra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs.Scope = "ui"
+	got, err := cs.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := yamlFrontmatter(t, in)
+	want["_"].(map[string]any)["scope"] = "ui"
+	if !reflect.DeepEqual(yamlFrontmatter(t, got), want) {
+		t.Errorf("metadata changed:\n%s", got)
+	}
+}
+
+func TestMalformedMetadata(t *testing.T) {
+	for _, front := range []string{
+		"_:", "_: null", "_: patch", "_: {}\n\"_\": patch", "_: bad", "_: [a]", "_: {type: [feat]}", "_: {scope: false}",
+		"_: {type: ''}", "_: {type: '!'}", "_: {scope: \"\\e\"}", "_: {type: fix, type: feat}",
+		"_: {nested: {x: 1, x: 2}}", "_: {}\n'_': {}", "_:\n\ttype: fix", "_: {type: fix",
+		"type: feat\n_: {type: fix}", "_: {}\nscope: ui", "_: {}\nlib: major",
+		"bare\n_: {type: fix}", "_: {type: fix}\npkg: auto", "_: {}\npkg: sideways",
+	} {
+		if _, err := Parse("---\nlib: patch\n"+front+"\n---\n\nx", "bad"); err == nil || !strings.Contains(err.Error(), "bad") {
+			t.Errorf("expected named parse failure for %q, got %v", front, err)
+		}
+	}
+}
+
+func TestRenderRejectsInvalidReleases(t *testing.T) {
+	for _, releases := range [][]Release{
+		{{"_", BumpPatch}}, {{"x", BumpMinor}, {"x", BumpPatch}}, {{"\n", BumpMinor}},
+		{{strings.Repeat("x", 215), BumpPatch}}, {{"x", Bump(42)}},
+	} {
+		if _, err := (&Changeset{Releases: releases}).Render(); err == nil {
+			t.Errorf("rendered invalid releases: %v", releases)
 		}
 	}
 }
